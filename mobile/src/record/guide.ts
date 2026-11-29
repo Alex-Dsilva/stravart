@@ -14,6 +14,23 @@ export const GUIDE_TOL_M = 25;
 const SPACING_M = 8;
 
 /**
+ * The last progress milestone (25, 50, 75 or 100 %) reached at `fraction` drawn, or 0.
+ * "All drawn" counts from 98%: GPS rarely catches every metre.
+ */
+export function milestoneOf(fraction: number): number {
+  if (fraction >= 0.98) return 100;
+  return [75, 50, 25].find((m) => fraction >= m / 100) ?? 0;
+}
+
+/** A cheer for reaching a milestone; `what` is what is being drawn ("the route"). */
+export function milestoneText(m: number, what: string): string {
+  if (m >= 100) return `All of ${what} is drawn! Tap Finish to save it.`;
+  if (m >= 75) return '75% drawn. Nearly there!';
+  if (m >= 50) return `Halfway! 50% of ${what} is drawn.`;
+  return `A quarter of ${what} is drawn. Keep going!`;
+}
+
+/**
  * Which parts of the planned lines have been walked, updated point by point.
  * The planned lines are cut into samples every 8 m; a sample is drawn once the walk
  * passes within the tolerance. A grid makes each new GPS point cheap to check.

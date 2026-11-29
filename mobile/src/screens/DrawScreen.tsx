@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { LngLat } from '../core/geo';
 import { gpxFileName, toGpx } from '../core/gpx';
-import { startMatch } from '../core/match/client';
-import { prepareShape, searchRange, type MatchedRoute, type MatchRequest, type Stage } from '../core/match/matcher';
+import { GOAL_LIKENESS, prepareShape, searchRange, type MatchedRoute, type MatchRequest, type Stage } from '../core/match/matcher';
+import { CLEAN_AFTER_MS, findRoutes, type Found, type Outcome } from '../core/match/search';
 import type { Mode } from '../core/match/osm';
 import { presetShape, type PresetName, type Stroke } from '../core/shapes';
 import { newId, saveArt, type ArtItem } from '../data/gallery';
 import { saveGoal, type Goal } from '../data/goals';
-import { fitTo, line, MapBox, multiLine, point, setDots, setLines, useMap } from '../map/MapView';
+import { FIT_PADDING, fitTo, line, MapBox, multiLine, point, setDots, setLines, useMap } from '../map/MapView';
 import type { Guide } from '../record/guide';
 import { NameDialog } from '../ui/Dialog';
 import { BackIcon, BikeIcon, CarIcon, HomeIcon, LocateIcon, PlayIcon, ShareIcon, TrashIcon, UndoIcon, WalkIcon } from '../ui/icons';
@@ -63,11 +63,26 @@ export function goalTargetM(d: Drawing): number {
   return km * 1000 * (d.fromHome ? homeShare(d.strokes) : 1);
 }
 
-const MODES: { id: Mode; label: string; Icon: (p: { size?: number }) => React.ReactNode }[] = [
-  { id: 'walk', label: 'Walk', Icon: WalkIcon },
-  { id: 'bike', label: 'Cycle', Icon: BikeIcon },
-  { id: 'car', label: 'Drive', Icon: CarIcon },
+const MODES: { id: Mode; label: string; start: string; Icon: (p: { size?: number }) => React.ReactNode }[] = [
+  { id: 'walk', label: 'Walk', start: 'Start walking', Icon: WalkIcon },
+  { id: 'bike', label: 'Cycle', start: 'Start cycling', Icon: BikeIcon },
+  { id: 'car', label: 'Drive', start: 'Start driving', Icon: CarIcon },
 ];
+
+/** The drawing with another way of travelling; distances switch to that mode's usual ones. */
+export function withMode(d: Drawing, mode: Mode): Drawing {
+  if (mode === d.mode) return d;
+  const g = goalMode(mode);
+  const dailyKm = g === goalMode(d.mode) ? d.dailyKm : DAILY[g].start;
+  return { ...d, mode, km: DISTANCE[mode].start, dailyKm, days: clamp(d.days, DAYS.min, Math.floor(MAX_GOAL_KM[g] / dailyKm)) };
+}
+
+/** A route length about half as long again, to suggest when the streets cannot follow the shape; null at the longest. */
+export function biggerKm(d: Drawing): number | null {
+  const r = DISTANCE[d.mode];
+  const next = Math.min(r.max, Math.ceil((d.km * 1.5) / r.step) * r.step);
+  return next > d.km ? next : null;
+}
 
 const GPX_TYPE = { walk: 'walking', bike: 'cycling', car: 'driving' } as const;
 
@@ -95,7 +110,7 @@ export function DrawScreen({
   return step === 'board' ? (
     <BoardStep drawing={drawing} onChange={onChange} onNext={() => setStep('map')} />
   ) : (
-    <MapStep drawing={drawing} onBack={() => setStep('board')} onSaved={onSaved} onFollow={onFollow} onGoalSaved={onGoalSaved} />
+    <MapStep drawing={drawing} onChange={onChange} onBack={() => setStep('board')} onSaved={onSaved} onFollow={onFollow} onGoalSaved={onGoalSaved} />
   );
 }
 
@@ -113,11 +128,7 @@ function BoardStep({ drawing, onChange, onNext }: { drawing: Drawing; onChange: 
     const mode: Mode = plan === 'days' && drawing.mode === 'car' ? 'walk' : drawing.mode;
     onChange({ ...drawing, plan, mode, km: mode === drawing.mode ? drawing.km : DISTANCE[mode].start });
   };
-  const setMode = (mode: Mode) => {
-    const g = goalMode(mode);
-    const dailyKm = g === gm ? drawing.dailyKm : DAILY[g].start;
-    onChange({ ...drawing, mode, km: DISTANCE[mode].start, dailyKm, days: clamp(drawing.days, DAYS.min, Math.floor(MAX_GOAL_KM[g] / dailyKm)) });
-  };
+  const setMode = (mode: Mode) => onChange(withMode(drawing, mode));
   const setDaily = (dailyKm: number) =>
     onChange({ ...drawing, dailyKm, days: clamp(drawing.days, DAYS.min, Math.max(DAYS.min, Math.floor(MAX_GOAL_KM[gm] / dailyKm))) });
 
@@ -235,26 +246,60 @@ function BoardStep({ drawing, onChange, onNext }: { drawing: Drawing; onChange: 
 
 type Search =
   | { state: 'idle' }
-  | { state: 'busy'; stage: Stage; frac: number; cancel: () => void }
-  | { state: 'done'; routes: MatchedRoute[]; selected: number }
+  | {
+      state: 'busy';
+      stage: Stage;
+      frac: number;
+      best?: number;
+      partial?: MatchedRoute[];
+      cleaning?: boolean; // a cleaned-up copy of the drawing is searched too
+      stop: () => void;
+      takeSoFar: () => void;
+    }
+  | {
+      state: 'done';
+      routes: MatchedRoute[];
+      selected: number;
+      cleaned: boolean; // these routes follow the cleaned-up copy
+      other?: Found; // the other set, a tap away
+      pending: boolean; // the cleaned-up copy is still being searched
+    }
   | { state: 'error'; message: string };
+
+/** Development builds: the browser tests shorten the wait before the cleaned-up search. */
+function cleanAfterMs(): number {
+  if (import.meta.env.DEV) {
+    try {
+      const v = Number(localStorage.getItem('gps-art:clean-after-ms'));
+      if (v > 0) return v;
+    } catch {
+      /* storage unavailable */
+    }
+  }
+  return CLEAN_AFTER_MS;
+}
+
+const bestLikeness = (routes: MatchedRoute[]) => Math.max(0, ...routes.map((r) => r.likeness));
 
 const STAGE_TEXT: Record<Stage, string> = {
   roads: 'Downloading streets for this area…',
   search: 'Trying positions, angles and sizes…',
   trace: 'Tracing real streets…',
+  deep: `Looking for a closer match (${Math.round(GOAL_LIKENESS * 100)}% or more)…`,
 };
 
 export const COLORS = { route: '#d6336c', routeAlt: '#f08cae', alt: '#7b8494', shape: '#1f2937', link: '#7b8494', start: '#1a9e5b', home: '#2563eb' };
 
 function MapStep({
   drawing,
+  onChange,
   onBack,
   onSaved,
   onFollow,
   onGoalSaved,
 }: {
   drawing: Drawing;
+  onChange: (d: Drawing) => void;
   onBack: () => void;
   onSaved: () => void;
   onFollow: (g: Guide) => void;
@@ -266,17 +311,19 @@ function MapStep({
   const [notice, setNotice] = useState<string | null>(null);
   const [home, setHome] = useState<LngLat | null>(null);
   const cancelRef = useRef<() => void>(() => {});
+  const lastCenter = useRef<LngLat | null>(null); // where the last search was centred
   useEffect(() => () => cancelRef.current(), []);
   const overDays = drawing.plan === 'days';
   const fromHome = overDays && drawing.fromHome;
-  const modeLabel = MODES.find((m) => m.id === drawing.mode)!.label;
+  const modeInfo = MODES.find((m) => m.id === drawing.mode)!;
+  const modeLabel = modeInfo.label;
 
-  const request = (center: LngLat): MatchRequest => ({
-    strokes: drawing.strokes,
-    mode: drawing.mode,
+  const request = (d: Drawing, center: LngLat): MatchRequest => ({
+    strokes: d.strokes,
+    mode: d.mode,
     center,
-    targetM: overDays ? goalTargetM(drawing) : drawing.km * 1000,
-    plan: overDays ? { dailyM: drawing.dailyKm * 1000, fromHome } : undefined,
+    targetM: d.plan === 'days' ? goalTargetM(d) : d.km * 1000,
+    plan: d.plan === 'days' ? { dailyM: d.dailyKm * 1000, fromHome: d.fromHome } : undefined,
   });
 
   // Draw results on the map.
@@ -296,23 +343,72 @@ function MapStep({
     setDots(map, 'home', fromHome && home ? [point(home)] : [], { 'circle-radius': 8, 'circle-color': COLORS.home, 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 });
   }, [map, search, home, fromHome]);
 
-  const find = () => {
+  // Fit the routes into the part of the map the results sheet leaves free, measured once the
+  // sheet has grown to its new size (it can cover more than half the screen).
+  const sheetRef = useRef<HTMLElement>(null);
+  const fitRoutes = search.state === 'done' ? search.routes : null;
+  useEffect(() => {
+    if (!map || !fitRoutes) return;
+    const free = map.getContainer().clientHeight - FIT_PADDING.top - 140; // keep at least 140 px of map
+    const bottom = Math.max(40, Math.min((sheetRef.current?.offsetHeight ?? 300) + 16, free));
+    fitTo(map, [...fitRoutes.flatMap((r) => r.path), ...(fromHome && lastCenter.current ? [lastCenter.current] : [])], { ...FIT_PADDING, bottom });
+  }, [map, fitRoutes, fromHome]);
+
+  /** The routes on screen, to tell a final answer that keeps them from one that replaces them. */
+  const onScreen = useRef<MatchedRoute[] | null>(null);
+  const show = (o: Outcome) => {
+    const same = onScreen.current === o.shown.routes;
+    const replaced = onScreen.current !== null && !same;
+    onScreen.current = o.shown.routes;
+    if (same) {
+      setSearch((s) => (s.state === 'done' ? { ...s, other: o.other, pending: o.pending } : s));
+      return;
+    }
+    setSearch({ state: 'done', routes: o.shown.routes, selected: 0, cleaned: o.shown.cleaned, other: o.other, pending: o.pending });
+    if (replaced && o.shown.cleaned) setNotice('Closer routes found with a cleaned-up copy of your drawing.');
+  };
+
+  /**
+   * Search around the cross. With `changed` settings (another way of travelling, a bigger size)
+   * search again where the last search was, and keep the settings.
+   */
+  const find = (changed?: Drawing) => {
     if (!map) return;
+    cancelRef.current(); // a cleaned-up search may still be running
+    const d = changed ?? drawing;
+    if (changed) onChange(changed);
     const c = map.getCenter();
-    const center: LngLat = [c.lng, c.lat];
-    setHome(fromHome ? center : null);
-    const job = startMatch(request(center), (stage, frac) => setSearch((s) => (s.state === 'busy' ? { ...s, stage, frac } : s)));
+    const center: LngLat = changed && lastCenter.current ? lastCenter.current : [c.lng, c.lat];
+    lastCenter.current = center;
+    const homeToo = d.plan === 'days' && d.fromHome;
+    setHome(homeToo ? center : null);
+    setNotice(null);
+    onScreen.current = null;
+    const job = findRoutes(
+      request(d, center),
+      {
+        progress: (stage, frac, best) => setSearch((s) => (s.state === 'busy' ? { ...s, stage, frac, best } : s)),
+        partial: (partial) => setSearch((s) => (s.state === 'busy' ? { ...s, partial } : s)),
+        cleaning: () => setSearch((s) => (s.state === 'busy' ? { ...s, cleaning: true } : s)),
+        done: show,
+        error: (message) => setSearch({ state: 'error', message }),
+      },
+      { cleanAfterMs: cleanAfterMs() },
+    );
     cancelRef.current = job.cancel;
-    setSearch({ state: 'busy', stage: 'roads', frac: 0, cancel: job.cancel });
-    job.result
-      .then((routes) => {
-        setSearch({ state: 'done', routes, selected: 0 });
-        fitTo(map, [...routes.flatMap((r) => r.path), ...(fromHome ? [center] : [])]);
-      })
-      .catch((err: Error) => {
-        if (err.name === 'AbortError') setSearch({ state: 'idle' });
-        else setSearch({ state: 'error', message: err.message });
-      });
+    const stop = () => {
+      job.cancel();
+      setSearch({ state: 'idle' });
+    };
+    setSearch({ state: 'busy', stage: 'roads', frac: 0, stop, takeSoFar: job.takeSoFar });
+  };
+
+  /** Switch between the routes for the drawing as drawn and for its cleaned-up copy. */
+  const swap = () => {
+    if (search.state !== 'done' || !search.other) return;
+    const other = search.other;
+    onScreen.current = other.routes;
+    setSearch({ ...search, routes: other.routes, cleaned: other.cleaned, other: { routes: search.routes, cleaned: search.cleaned }, selected: 0 });
   };
 
   const locate = () => {
@@ -392,6 +488,9 @@ function MapStep({
   };
 
   const range = searchRange({ mode: drawing.mode, plan: overDays ? { dailyM: drawing.dailyKm * 1000, fromHome } : undefined });
+  const top = search.state === 'done' ? Math.max(...search.routes.map((r) => r.likeness)) : 0;
+  const bigger = biggerKm(drawing);
+  const offSize = chosen && !overDays ? (chosen.distanceM > drawing.km * 1250 ? 'longer' : chosen.distanceM < drawing.km * 750 ? 'shorter' : null) : null;
   const days = chosen?.days ?? [];
   const over = days.filter((d) => d.totalM > drawing.dailyKm * 1000 * 1.1).length;
 
@@ -410,7 +509,7 @@ function MapStep({
         </button>
       </div>
 
-      <section className="sheet" aria-live="polite">
+      <section className="sheet" aria-live="polite" ref={sheetRef}>
         {notice && (
           <p className="notice" onClick={() => setNotice(null)}>
             {notice}
@@ -425,7 +524,7 @@ function MapStep({
             ) : (
               <p>Move the map so the cross is near where you want to start. Routes are searched within about {range / 1000} km of it.</p>
             )}
-            <button className="btn primary wide" onClick={find} disabled={!map}>
+            <button className="btn primary wide" onClick={() => find()} disabled={!map}>
               Find routes
             </button>
           </>
@@ -434,21 +533,47 @@ function MapStep({
           <>
             <p>{STAGE_TEXT[search.stage]}</p>
             <progress value={stageProgress(search.stage, search.frac)} max={1} />
-            <button className="btn ghost wide" onClick={search.cancel}>
-              Cancel
-            </button>
+            {search.stage === 'deep' && search.best !== undefined && <p className="muted small">Best so far: {formatPercent(search.best)} alike.</p>}
+            {search.cleaning && (
+              <p className="muted small">
+                No option is {Math.round(GOAL_LIKENESS * 100)}% alike yet, so a cleaned-up copy of your drawing (shake smoothed out) is being searched too.
+              </p>
+            )}
+            <div className="row">
+              {search.stage === 'deep' && search.partial && search.partial.length > 0 && (
+                <button className="btn" onClick={search.takeSoFar}>
+                  Show the best so far
+                </button>
+              )}
+              <button className="btn ghost" onClick={search.stop}>
+                Cancel
+              </button>
+            </div>
           </>
         )}
         {search.state === 'error' && (
           <>
             <p className="error">{search.message}</p>
-            <button className="btn primary wide" onClick={find}>
+            <button className="btn primary wide" onClick={() => find()}>
               Try again here
             </button>
           </>
         )}
         {search.state === 'done' && chosen && (
           <>
+            {search.other && (
+              <fieldset className="segmented two" aria-label="Routes for">
+                {([false, true] as const).map((clean) => {
+                  const routes = search.cleaned === clean ? search.routes : search.other!.routes;
+                  return (
+                    <label key={String(clean)} className={search.cleaned === clean ? 'on' : ''}>
+                      <input type="radio" name="which-drawing" checked={search.cleaned === clean} onChange={swap} />
+                      {clean ? 'Cleaned up' : 'Your drawing'} · {formatPercent(bestLikeness(routes))}
+                    </label>
+                  );
+                })}
+              </fieldset>
+            )}
             <div className="choices" role="radiogroup" aria-label="Route options">
               {search.routes.map((r, i) => (
                 <button
@@ -463,9 +588,29 @@ function MapStep({
                 </button>
               ))}
             </div>
+            {search.pending && <p className="muted small">Also searching a cleaned-up copy of your drawing…</p>}
+            {search.cleaned && <p className="muted small">These routes follow a cleaned-up copy of your drawing, with the shake smoothed out (thin line on the map).</p>}
+            {top < GOAL_LIKENESS && !search.pending && (
+              <div className="notice">
+                <p>
+                  Closest match here: {formatPercent(top)}.{' '}
+                  {overDays
+                    ? 'A bigger shape (more days or a longer daily walk) fits the streets better.'
+                    : bigger
+                      ? 'A bigger shape fits the streets better.'
+                      : 'Try another area or a simpler shape.'}
+                </p>
+                {!overDays && bigger && (
+                  <button className="btn inline" onClick={() => find({ ...drawing, km: bigger })}>
+                    Try {bigger} km here
+                  </button>
+                )}
+              </div>
+            )}
             {!overDays && (
               <p className="muted small">
-                Likeness: how closely the streets follow your drawing (thin line).{chosen.links.length > 0 && ' Grey dashes: walk there without drawing.'} The green dot is the start.
+                %: how closely the streets follow your drawing (thin line). Green dot: the start.{chosen.links.length > 0 && ' Grey dashes: walk without drawing.'}
+                {offSize && ` This one is ${offSize} than the ${drawing.km} km you asked for: the shape fits the streets better at that size.`}
               </p>
             )}
             {overDays && (
@@ -489,6 +634,17 @@ function MapStep({
                 )}
               </>
             )}
+            <fieldset className="segmented" aria-label="How will you go? Changing it finds new routes here.">
+              {MODES.map(({ id, label, Icon }) => {
+                const off = overDays && id === 'car';
+                return (
+                  <label key={id} className={`${drawing.mode === id ? 'on' : ''} ${off ? 'off' : ''}`}>
+                    <input type="radio" name="go-mode" checked={drawing.mode === id} disabled={off} onChange={() => find(withMode(drawing, id))} />
+                    <Icon size={20} /> {label}
+                  </label>
+                );
+              })}
+            </fieldset>
             <div className="row">
               {overDays ? (
                 <button className="btn primary" onClick={() => setDialog('goal')}>
@@ -497,7 +653,7 @@ function MapStep({
               ) : (
                 <>
                   <button className="btn primary" onClick={goNow}>
-                    <PlayIcon size={18} /> Go now
+                    <PlayIcon size={18} /> {modeInfo.start}
                   </button>
                   <button className="btn" onClick={() => setDialog('save')}>
                     Save
@@ -507,7 +663,13 @@ function MapStep({
                   </button>
                 </>
               )}
-              <button className="btn ghost" onClick={() => setSearch({ state: 'idle' })}>
+              <button
+                className="btn ghost"
+                onClick={() => {
+                  cancelRef.current();
+                  setSearch({ state: 'idle' });
+                }}
+              >
                 Search again
               </button>
             </div>
@@ -533,6 +695,7 @@ function MapStep({
 
 function stageProgress(stage: Stage, frac: number): number {
   if (stage === 'roads') return 0.05 + 0.25 * frac;
-  if (stage === 'search') return 0.3 + 0.3 * frac;
-  return 0.6 + 0.4 * frac;
+  if (stage === 'search') return 0.3 + 0.2 * frac;
+  if (stage === 'trace') return 0.5 + 0.2 * frac;
+  return 0.7 + 0.3 * frac;
 }

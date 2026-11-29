@@ -15,6 +15,8 @@ export interface MatchRequest {
   center: LngLat; // search around here (the home, when days start from home)
   /** Split the route into daily walks of about `dailyM`; `fromHome`: each day is a loop from `center`. */
   plan?: { dailyM: number; fromHome: boolean };
+  /** Street area to use instead of the one this request would need (a second try reuses the first one's streets). */
+  area?: BBox;
 }
 
 export interface MatchedRoute {
@@ -29,15 +31,39 @@ export interface MatchedRoute {
   days?: DayPlan[];
 }
 
-export type Stage = 'roads' | 'search' | 'trace';
-export type Progress = (stage: Stage, frac: number) => void;
+export type Stage = 'roads' | 'search' | 'trace' | 'deep';
+/** `best`: likeness of the best option so far, once some are traced. */
+export type Progress = (stage: Stage, frac: number, best?: number) => void;
+
+export interface MatchOptions {
+  /** Keep searching until an option looks at least this alike (0–1). */
+  goal?: number;
+  /** Placements traced through the streets in all, the deeper search included. */
+  maxTraces?: number;
+  /** Time limit for the deeper search, in milliseconds. */
+  deepMs?: number;
+  /** The best options so far, each time they get better during the deeper search. */
+  onPartial?: (routes: MatchedRoute[]) => void;
+}
 
 /** How far the shape's centre may move from the chosen point, per mode. */
 export const SEARCH_RANGE_M: Record<Mode, number> = { walk: 1000, bike: 2000, car: 3000 };
+/** At least one option should look this much like the drawing; below it, the search goes deeper. */
+export const GOAL_LIKENESS = 0.91;
 const DETOUR = 1.2; // routes come out longer than the drawing they follow
 const SCALES = [0.8, 0.9, 1, 1.12, 1.25];
 const ROTATIONS = [-30, -22.5, -15, -7.5, 0, 7.5, 15, 22.5, 30];
+// The deeper search: more angles and sizes (a bigger shape has more streets to follow).
+// Goals over days keep close to the size asked: a bigger shape means more days.
+const DEEP_SCALES = [0.7, 0.8, 0.9, 1, 1.12, 1.25, 1.4];
+const DEEP_SCALES_PLAN = [0.85, 0.92, 1, 1.08, 1.16];
+const DEEP_ROTATIONS = [-45, -37.5, -30, -22.5, -15, -7.5, 0, 7.5, 15, 22.5, 30, 37.5, 45];
+const MAX_SCALE = DEEP_SCALES[DEEP_SCALES.length - 1];
 const TRACE_CANDIDATES = 6;
+const DEEP_CANDIDATES = 30;
+const MAX_TRACES = 72;
+const MAX_TRACES_PLAN = 18; // planning the days is slow too
+const DEEP_MS = 25_000;
 const MAX_LINES = 12;
 
 /**
@@ -126,7 +152,7 @@ function shapeFor(req: MatchRequest): PreparedShape | null {
 /** Metres from the centre to the edge of the area that needs road data. */
 function extentM(shape: PreparedShape, req: MatchRequest): number {
   const s0 = req.targetM / DETOUR / shape.length;
-  return searchRange(req) + shape.radius * s0 * SCALES[SCALES.length - 1] + 150;
+  return searchRange(req) + shape.radius * s0 * MAX_SCALE + 150;
 }
 
 /** Road data needed for a request, as [south, west, north, east]. */
@@ -147,7 +173,30 @@ function toDays(f: Frame, days: DayXY[]): DayPlan[] {
   return days.map((d, i) => ({ n: i + 1, art: ll(d.art), lead: ll(d.lead), start: toLngLat(f, d.start), artM: d.artM, totalM: d.totalM }));
 }
 
-export function matchShape(req: MatchRequest, ways: Way[], onProgress: Progress = () => {}): MatchedRoute[] {
+interface Scored extends MatchedRoute {
+  rank: number;
+  pose: Pose;
+}
+
+const now = () => performance.now();
+
+/** Small changes tried around a good placement: shift (× a step), turn (degrees), resize. */
+const NUDGES: [number, number, number, number][] = [
+  [1, 0, 0, 1], [-1, 0, 0, 1], [0, 1, 0, 1], [0, -1, 0, 1],
+  [0, 0, 5, 1], [0, 0, -5, 1], [0, 0, 0, 1.06], [0, 0, 0, 1 / 1.06],
+];
+
+/**
+ * Find routes that look like the drawing. A fast search places the shape on a map of how near
+ * every spot is to a street going the right way; the best placements are then traced through
+ * the real streets. When no option looks alike enough (`goal`), a deeper search traces more
+ * placements, tries more angles and sizes, and nudges the best routes, until one does or the
+ * time runs out.
+ */
+export function matchShape(req: MatchRequest, ways: Way[], onProgress: Progress = () => {}, opts: MatchOptions = {}): MatchedRoute[] {
+  const goal = opts.goal ?? GOAL_LIKENESS;
+  const forPlan = Boolean(req.plan);
+  const maxTraces = opts.maxTraces ?? (forPlan ? MAX_TRACES_PLAN : MAX_TRACES);
   const shape = shapeFor(req);
   if (!shape) throw new Error('Draw a bigger shape first.');
   const g = buildGraph(ways, req.mode, req.center);
@@ -162,36 +211,33 @@ export function matchShape(req: MatchRequest, ways: Way[], onProgress: Progress 
   const grid = buildCostGrid(g, { minX: -e, minY: -e, maxX: e, maxY: e }, cell, trunc);
   onProgress('search', 0.2);
 
-  const coarse = searchPoses(grid, lines, {
-    cx: 0,
-    cy: 0,
-    range: searchRange(req),
-    rots: ROTATIONS,
-    scales: SCALES.map((k) => k * s0),
-    stride: Math.max(1, Math.round(30 / cell)),
-    keep: 300,
-    samples: 64,
-  });
-  if (coarse.length === 0) throw new Error('This shape does not fit here. Try a smaller distance.');
   const fine = sampleShape(lines, 128);
-  const rescored = coarse
-    .map((p) => ({ ...p, cost: poseCost(grid, fine, p) }))
-    .sort((a, b) => a.cost - b.cost)
-    .slice(0, 40)
-    .map((p) => polishPose(grid, lines, p))
-    .sort((a, b) => a.cost - b.cost);
+  const place = (rots: number[], scales: number[], keep: number, top: number): Pose[] =>
+    searchPoses(grid, lines, {
+      cx: 0,
+      cy: 0,
+      range: searchRange(req),
+      rots,
+      scales: scales.map((k) => k * s0),
+      stride: Math.max(1, Math.round(30 / cell)),
+      keep,
+      samples: 64,
+    })
+      .map((p) => ({ ...p, cost: poseCost(grid, fine, p) }))
+      .sort((a, b) => a.cost - b.cost)
+      .slice(0, top)
+      .map((p) => polishPose(grid, lines, p))
+      .sort((a, b) => a.cost - b.cost);
+
+  const rescored = place(ROTATIONS, SCALES, 300, 40);
+  if (rescored.length === 0) throw new Error('This shape does not fit here. Try a smaller distance.');
   onProgress('search', 1);
 
-  // Candidates to trace: in different places, or (pinned to a home) at different angles or sizes.
+  // Options must differ: in place, or (pinned to a home) in angle or size.
   const pinned = Boolean(req.plan?.fromHome);
-  const picked: Pose[] = [];
-  for (const p of rescored) {
-    const sep = 0.35 * 2 * shape.radius * p.scale;
-    const distinct = (q: Pose) =>
-      Math.hypot(q.x - p.x, q.y - p.y) >= sep || (pinned && (Math.abs(q.rot - p.rot) >= 15 || Math.abs(Math.log(q.scale / p.scale)) >= 0.1));
-    if (picked.every(distinct)) picked.push(p);
-    if (picked.length === TRACE_CANDIDATES) break;
-  }
+  const distinct = (p: Pose, q: Pose) =>
+    Math.hypot(q.x - p.x, q.y - p.y) >= 0.35 * 2 * shape.radius * p.scale ||
+    (pinned && (Math.abs(q.rot - p.rot) >= 15 || Math.abs(Math.log(q.scale / p.scale)) >= 0.1));
 
   let home = -1;
   if (req.plan?.fromHome) {
@@ -201,8 +247,9 @@ export function matchShape(req: MatchRequest, ways: Way[], onProgress: Progress 
 
   const toLL = (pts: XY[]) => pts.map((p) => toLngLat(g.frame, p));
   const nodesXY = (nodes: number[]) => nodes.map((v) => [g.x[v], g.y[v]] as XY);
-  const results: (MatchedRoute & { rank: number })[] = [];
-  picked.forEach((pose, k) => {
+
+  /** Trace one placement through the streets and score it. */
+  const evaluate = (pose: Pose): Scored | null => {
     const placed = shape.lines.map((l) => ({ pts: transform(l.pts, pose.rot, pose.scale, pose.x, pose.y), closed: l.closed }));
     const refDiag = boxDiag(bbox(placed.flatMap((l) => l.pts)));
     const pieces: number[][] = [];
@@ -210,8 +257,7 @@ export function matchShape(req: MatchRequest, ways: Way[], onProgress: Progress 
       const t = traceShape(g, l.pts, l.closed, { refDiag });
       if (t && t.nodes.length >= 2) pieces.push(t.nodes);
     }
-    onProgress('trace', (k + 1) / picked.length);
-    if (pieces.length === 0) return;
+    if (pieces.length === 0) return null;
 
     const legs: { nodes: number[]; pen: boolean }[] = [];
     pieces.forEach((nodes, i) => {
@@ -249,7 +295,7 @@ export function matchShape(req: MatchRequest, ways: Way[], onProgress: Progress 
       }
     }
 
-    results.push({
+    return {
       path: toLL(nodesXY(all)),
       art: artXY.map(toLL),
       links: legs.filter((l) => !l.pen && l.nodes.length > 1).map((l) => toLL(nodesXY(l.nodes))),
@@ -260,11 +306,103 @@ export function matchShape(req: MatchRequest, ways: Way[], onProgress: Progress 
       rotation: pose.rot,
       days,
       rank,
-    });
+      pose,
+    };
+  };
+
+  const results: Scored[] = [];
+  const tried: Pose[] = [];
+  let traces = 0;
+  // What the search improves: likeness, or for goals over days the rank, which also weighs
+  // days over the daily goal and walking that does not draw.
+  const quality = (r: Scored) => (forPlan ? r.rank : r.likeness);
+  const bestOf = () => results.reduce<Scored | null>((m, r) => (!m || quality(r) > quality(m) ? r : m), null);
+  /** Likeness of the option that will be listed first. */
+  const lead = () => bestOf()?.likeness ?? 0;
+  const trace = (pose: Pose): Scored | null => {
+    traces++;
+    tried.push(pose);
+    const r = evaluate(pose);
+    if (r) results.push(r);
+    return r;
+  };
+  /** Worth tracing besides `q`: elsewhere, or at the same spot at another angle or size. */
+  const fresh = (p: Pose, q: Pose) =>
+    Math.hypot(q.x - p.x, q.y - p.y) >= 0.12 * 2 * shape.radius * p.scale || Math.abs(q.rot - p.rot) >= 10 || Math.abs(Math.log(q.scale / p.scale)) >= 0.08;
+  /** The first `k` placements of `pool` unlike any traced so far and unlike each other. */
+  const untried = (pool: Pose[], k: number, unlike: (p: Pose, q: Pose) => boolean): Pose[] => {
+    const out: Pose[] = [];
+    for (const p of pool) {
+      if (out.length === k) break;
+      if (tried.every((q) => unlike(p, q)) && out.every((q) => unlike(p, q))) out.push(p);
+    }
+    return out;
+  };
+
+  const first = untried(rescored, TRACE_CANDIDATES, distinct);
+  first.forEach((p, k) => {
+    trace(p);
+    onProgress('trace', (k + 1) / first.length, results.length ? lead() : undefined);
   });
+
+  const stopAt = now() + (opts.deepMs ?? DEEP_MS);
+  const enough = () => lead() >= goal || traces >= maxTraces || now() > stopAt;
+  if (!enough()) {
+    let shown = bestOf();
+    const share = () => opts.onPartial?.(options(results, goal, distinct, forPlan));
+    if (results.length) share();
+    const report = () => {
+      onProgress('deep', Math.min(1, traces / maxTraces), results.length ? lead() : undefined);
+      const b = bestOf();
+      if (b !== shown) {
+        shown = b;
+        share();
+      }
+    };
+
+    // More placements: the rest of the first search, then a wider one with more angles and sizes.
+    const wide = place(DEEP_ROTATIONS, forPlan ? DEEP_SCALES_PLAN : DEEP_SCALES, 600, 60);
+    for (const p of untried([...rescored, ...wide].sort((a, b) => a.cost - b.cost), DEEP_CANDIDATES, fresh)) {
+      if (enough()) break;
+      trace(p);
+      report();
+    }
+
+    // Nudge the best routes (shift, turn, resize a little) while that traces better.
+    for (const top of [...results].sort((a, b) => quality(b) - quality(a)).slice(0, 2)) {
+      let cur = top;
+      for (let round = 0; round < 3 && !enough(); round++) {
+        const d = 0.04 * 2 * shape.radius * cur.pose.scale;
+        let better: Scored | null = null;
+        for (const [dx, dy, dr, ds] of NUDGES) {
+          if (enough()) break;
+          const p = cur.pose;
+          const r = trace({ x: p.x + dx * d, y: p.y + dy * d, rot: p.rot + dr, scale: p.scale * ds, cost: p.cost });
+          report();
+          if (r && quality(r) > quality(better ?? cur)) better = r;
+        }
+        if (!better) break;
+        cur = better;
+      }
+    }
+  }
+
   if (results.length === 0) throw new Error('Could not trace this shape here. Try another spot or distance.');
-  return results
-    .sort((a, b) => b.rank - a.rank)
-    .slice(0, 3)
-    .map(({ rank: _rank, ...r }) => r);
+  return options(results, goal, distinct, forPlan);
+}
+
+/**
+ * Up to three options in different places, by rank: likeness with a penalty for being far from
+ * the wanted length (and, from home, for days over the goal). For a route in one go, options
+ * that look alike enough come first; for goals over days, fitting the daily goal matters more.
+ */
+function options(results: Scored[], goal: number, distinct: (p: Pose, q: Pose) => boolean, forPlan: boolean): MatchedRoute[] {
+  const meets = (r: Scored) => !forPlan && r.likeness >= goal;
+  const sorted = [...results].sort((a, b) => Number(meets(b)) - Number(meets(a)) || b.rank - a.rank);
+  const chosen: Scored[] = [];
+  for (const r of sorted) {
+    if (chosen.every((c) => distinct(r.pose, c.pose))) chosen.push(r);
+    if (chosen.length === 3) break;
+  }
+  return chosen.map(({ rank: _rank, pose: _pose, ...r }) => r);
 }

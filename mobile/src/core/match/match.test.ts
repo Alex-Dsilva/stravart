@@ -155,4 +155,41 @@ describe('matcher', () => {
   it('refuses areas without roads', () => {
     expect(() => matchShape({ strokes: squareStroke, mode: 'walk', targetM: 2000, center: CENTER }, [])).toThrow(/Not enough roads/);
   });
+
+  it('stops after the first pass when an option already looks alike enough', () => {
+    const stages = new Set<string>();
+    const routes = matchShape({ strokes: squareStroke, mode: 'walk', targetM: 2400, center: CENTER }, city, (stage) => stages.add(stage));
+    expect(Math.max(...routes.map((r) => r.likeness))).toBeGreaterThanOrEqual(0.91);
+    expect(stages.has('deep')).toBe(false);
+  });
+
+  it('searches deeper when no option is alike enough, sharing the best so far', () => {
+    let deep = 0;
+    let lastBest = 0;
+    const partials: number[][] = [];
+    const routes = matchShape(
+      { strokes: presetShape('heart'), mode: 'walk', targetM: 3000, center: CENTER },
+      city,
+      (stage, _frac, best) => {
+        if (stage !== 'deep') return;
+        deep++;
+        expect(best).toBeGreaterThanOrEqual(lastBest); // the best so far never gets worse
+        lastBest = best ?? 0;
+      },
+      { goal: 1.01, maxTraces: 14, onPartial: (r) => partials.push(r.map((x) => x.likeness)) },
+    );
+    expect(deep).toBe(14 - 6); // every placement after the first six
+    expect(partials.length).toBeGreaterThan(0);
+    expect(routes.length).toBeGreaterThan(0);
+    expect(routes.length).toBeLessThanOrEqual(3);
+    // The final options are at least as good as any shared on the way.
+    expect(Math.max(...routes.map((r) => r.likeness))).toBeGreaterThanOrEqual(Math.max(...partials.flat()) - 1e-9);
+  });
+
+  it('lists options that reach the goal first', () => {
+    const routes = matchShape({ strokes: presetShape('heart'), mode: 'walk', targetM: 4000, center: CENTER }, city, undefined, { goal: 0.85, maxTraces: 20 });
+    const reached = routes.map((r) => r.likeness >= 0.85);
+    // once an option misses the goal, no later one reaches it
+    expect(reached.indexOf(false) === -1 || !reached.slice(reached.indexOf(false)).includes(true)).toBe(true);
+  });
 });

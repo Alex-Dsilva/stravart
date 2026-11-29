@@ -699,15 +699,41 @@ progress {
 }
 
 /* The shape to walk in a challenge, small in the corner (the map never shows it). */
-.corner-shape {
+/*
+ * Top right, below the locate button and the map credits (which open as two lines and must stay
+ * readable): the whole shape while the map shows the street you are on.
+ */
+.corner-map {
   position: absolute;
-  top: calc(var(--safe-top) + 68px);
-  left: 12px;
+  top: calc(var(--safe-top) + 128px);
+  right: 12px;
   z-index: 2;
   background: var(--surface);
   border-radius: 14px;
   padding: 6px;
   box-shadow: var(--shadow);
+}
+
+.thumb.corner {
+  width: 96px;
+  margin: 0;
+}
+
+.thumb circle.me {
+  fill: #2563eb;
+  stroke: #fff;
+  stroke-width: 2.5;
+}
+
+.progress-big {
+  display: grid;
+  gap: 6px;
+}
+
+.big-num {
+  font-size: 2rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Thumbnails */

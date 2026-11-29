@@ -64,6 +64,9 @@ const SHAPES: { name: string; make: () => Stroke[] }[] = [
   { name: 'Circle', make: () => presetShape('circle') },
 ];
 
+/** The challenge shapes, also used to recognise a rough drawing of one (see cleanup.ts). */
+export const shapeLibrary = (): { name: string; strokes: Stroke[] }[] => SHAPES.map(({ name, make }) => ({ name, strokes: make() }));
+
 /** The shape for a day. Steps of 5 through the list (5 and 12 share no factor) so it does not cycle in a visible order. */
 export function challengeFor(day: string): Challenge {
   const n = daysBetween('2026-01-01', day);

@@ -6,6 +6,20 @@ daily parts sized to a daily distance goal, optionally starting and ending at ho
 Daily challenge with a score, weekly activity, collected parts and collages. Everything is saved
 on the phone and can be exported as GPX (Strava website, Komoot, Garmin…).
 
+The route search keeps looking until at least one option is 91% alike. If the streets can't get
+there, the app says so and offers a bigger size. When no option reaches 91% (the quick first
+pass falls short, a search ends short, or it is still running after 35 seconds), the app also
+searches a cleaned-up copy of the drawing on the same streets (`src/core/cleanup.ts`):
+- finger shake is smoothed out;
+- nearly straight lines become straight;
+- rough copies of the app's shapes become clean ones;
+- lopsided shapes become symmetric.
+
+It keeps the better set of routes, with the other one a tap away. From the results, "Start walking / cycling /
+driving" opens the Live tab and starts tracking at once. While you go, it shows how much of the
+shape is drawn and a corner map with your position, and cheers (with a buzz) at 25, 50, 75 and
+100%.
+
 React + TypeScript + MapLibre (OpenFreeMap tiles), wrapped as an Android app with Capacitor 8.
 
 ## Setup on this laptop
@@ -35,7 +49,7 @@ npm install
 
 | Path | Job |
 |---|---|
-| `src/core/match/` | Route matcher (runs in a Web Worker): roads → graph → placement search → street tracing; separate strokes are joined by pen-up links |
+| `src/core/match/` | Route matcher (runs in a Web Worker): roads → graph → placement search → street tracing, then a deeper search while no option is 91% alike; separate strokes are joined by pen-up links |
 | `src/core/match/plan.ts` | Splits a route into days: in order, or as daily loops from home |
 | `src/core/challenge.ts` | Daily challenge shapes and scoring |
 | `src/record/guide.ts` | Following a plan live: auto pen and how much of it was drawn |
@@ -43,6 +57,16 @@ npm install
 | `src/record/recorder.ts` | GPS recording, saved point by point so a crash loses nothing |
 | `src/map/style.ts` | Map style with country/state borders and names removed (India map rules) |
 | `src/screens/` | Draw, Live, Goals, Scores and Gallery (with collage) screens |
+
+## Route quality
+
+Benchmark on real streets in Bengaluru, Mumbai, Delhi and Chennai: the 12 challenge shapes plus
+the flower, as 3 km and 4 km walks.
+
+- An option is 91% alike or better in 85% of searches; it was 56% before the deeper search.
+- A search takes about 1.5 s on the development laptop, not counting the street download.
+- Shapes with fine detail (a flower, a star's points) need a bigger size. For example, the flower
+  reaches 91% at about 6 km in central Bengaluru.
 
 ## Before going public
 

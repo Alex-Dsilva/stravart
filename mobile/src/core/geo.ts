@@ -238,25 +238,47 @@ export function simplify(pts: XY[], tol: number): XY[] {
  * SVG path data for thumbnails of several groups of lines (e.g. art, pen-up links), all fitted
  * together into one square so they line up.
  */
-export function thumbPaths(groups: LngLat[][][], size = 100, pad = 8): string[] {
+/**
+ * Where points land in a square thumbnail (`size` across, y down) that fits all of `groups`.
+ * Null when there is nothing to fit.
+ */
+export function thumbProjector(groups: LngLat[][][], size = 100, pad = 8): ((p: LngLat) => XY) | null {
   const all = groups.flat(2);
-  if (all.length < 2) return groups.map(() => '');
+  if (all.length < 2) return null;
   const lon = all.reduce((s, p) => s + p[0], 0) / all.length;
   const lat = all.reduce((s, p) => s + p[1], 0) / all.length;
   const f = makeFrame([lon, lat]);
-  const xy = groups.map((g) => g.map((seg) => seg.map((p) => toXY(f, p))));
-  const b = bbox(xy.flat(2));
+  const b = bbox(all.map((p) => toXY(f, p)));
   const span = Math.max(b.maxX - b.minX, b.maxY - b.minY) || 1;
   const k = (size - 2 * pad) / span;
   const ox = (size - (b.maxX - b.minX) * k) / 2;
   const oy = (size - (b.maxY - b.minY) * k) / 2;
+  return (p) => {
+    const [x, y] = toXY(f, p);
+    return [ox + (x - b.minX) * k, size - oy - (y - b.minY) * k];
+  };
+}
+
+/** SVG path data (one string per group) for lines fitted together into a square thumbnail. */
+export function thumbPaths(groups: LngLat[][][], size = 100, pad = 8): string[] {
+  const at = thumbProjector(groups, size, pad);
+  return groups.map((g) => (at ? pathData(g, at) : ''));
+}
+
+/** SVG path data for lines drawn with a thumbnail projection. */
+export function pathData(lines: LngLat[][], at: (p: LngLat) => XY): string {
   const fmt = (v: number) => (Math.round(v * 10) / 10).toString();
-  return xy.map((g) =>
-    g
-      .filter((seg) => seg.length > 1)
-      .map((seg) => seg.map(([x, y], i) => `${i ? 'L' : 'M'}${fmt(ox + (x - b.minX) * k)} ${fmt(size - oy - (y - b.minY) * k)}`).join(''))
-      .join(''),
-  );
+  return lines
+    .filter((seg) => seg.length > 1)
+    .map((seg) =>
+      seg
+        .map((p, i) => {
+          const [x, y] = at(p);
+          return `${i ? 'L' : 'M'}${fmt(x)} ${fmt(y)}`;
+        })
+        .join(''),
+    )
+    .join('');
 }
 
 /** SVG path data for a thumbnail of one or more line segments, fitted into a square. */

@@ -21,10 +21,12 @@ export function App() {
   const [tab, setTab] = useState<Tab>('draw');
   const [drawing, setDrawing] = useState<Drawing>(NEW_DRAWING);
   const [guide, setGuide] = useState<Guide | null>(null);
+  const [autoStart, setAutoStart] = useState(false); // a Start button was pressed: record straight away
   const [version, setVersion] = useState(0); // bumped whenever saved data changes
   const changed = () => setVersion((v) => v + 1);
   const follow = (g: Guide) => {
     setGuide(g);
+    setAutoStart(true);
     setTab('live');
   };
 
@@ -43,7 +45,9 @@ export function App() {
             }}
           />
         )}
-        {tab === 'live' && <RecordScreen guide={guide} onGuideDone={() => setGuide(null)} onSaved={changed} />}
+        {tab === 'live' && (
+          <RecordScreen guide={guide} autoStart={autoStart} onAutoStarted={() => setAutoStart(false)} onGuideDone={() => setGuide(null)} onSaved={changed} />
+        )}
         {tab === 'goals' && (
           <GoalsScreen
             version={version}

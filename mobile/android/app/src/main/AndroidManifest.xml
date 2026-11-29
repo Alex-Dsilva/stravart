@@ -53,4 +53,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- A short buzz at progress milestones while following a route (no prompt; normal permission). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 </manifest>

@@ -6,13 +6,13 @@ import { idbDelete, idbGet, idbPut } from '../data/db';
 import { newId, saveArt, type ArtItem } from '../data/gallery';
 import { DAY_DONE_AT, recordDay, saveGoal } from '../data/goals';
 import { fitTo, line, MapBox, multiLine, point, setDots, setLines, useMap } from '../map/MapView';
-import { Coverage, coverageOf, splitByGuide, type Guide } from '../record/guide';
+import { Coverage, coverageOf, milestoneOf, milestoneText, splitByGuide, type Guide } from '../record/guide';
 import { artDistance, MAX_ACCURACY_M, Recorder, segmentsOf, walkedDistance, type Fix } from '../record/recorder';
 import { pickSource, type Unfinished } from '../record/sources';
 import { Track } from '../record/track-plugin';
 import { ConfirmDialog, Dialog, NameDialog } from '../ui/Dialog';
 import { BikeIcon, CarIcon, LocateIcon, PenDownIcon, PenUpIcon, WalkIcon } from '../ui/icons';
-import { ShapeThumb } from '../ui/thumbs';
+import { LiveThumb, ShapeThumb } from '../ui/thumbs';
 import { localDay } from '../util/days';
 import { formatDistance, formatDuration, formatPercent } from '../util/format';
 
@@ -29,6 +29,7 @@ const MODES: { id: Mode; label: string; moved: string; Icon: (p: { size?: number
   { id: 'car', label: 'Drive', moved: 'Driven', Icon: CarIcon },
 ];
 const modeInfo = (m: Mode) => MODES.find((x) => x.id === m)!;
+const START_LABEL: Record<Mode, string> = { walk: 'Start walking', bike: 'Start cycling', car: 'Start driving' };
 
 const COLORS = { plan: '#d6336c', link: '#7b8494', rest: '#1f2937', track: '#0f8f7e', me: '#2563eb', start: '#1a9e5b' };
 
@@ -67,7 +68,20 @@ function useWakeLock(active: boolean) {
  * Guided: follow a planned route or today's part of a goal (auto pen: only the parts on the
  * plan draw), or walk the daily challenge shape freehand.
  */
-export function RecordScreen({ guide: wanted, onGuideDone, onSaved }: { guide: Guide | null; onGuideDone: () => void; onSaved: () => void }) {
+export function RecordScreen({
+  guide: wanted,
+  autoStart = false,
+  onAutoStarted = () => {},
+  onGuideDone,
+  onSaved,
+}: {
+  guide: Guide | null;
+  /** A Start button on another tab brought the person here: start recording at once. */
+  autoStart?: boolean;
+  onAutoStarted?: () => void;
+  onGuideDone: () => void;
+  onSaved: () => void;
+}) {
   const { ref, map, error } = useMap();
   const source = useMemo(pickSource, []);
   const [rec, setRec] = useState<Recorder | null>(null);
@@ -80,6 +94,7 @@ export function RecordScreen({ guide: wanted, onGuideDone, onSaved }: { guide: G
   const [result, setResult] = useState<Result | null>(null);
   const [batteryLimited, setBatteryLimited] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const [checked, setChecked] = useState(false); // has looked for an unfinished recording
   const following = useRef(true);
   const previewing = useRef(false); // a plan is shown whole: do not jump to the person
   const lastCentred = useRef('');
@@ -106,7 +121,9 @@ export function RecordScreen({ guide: wanted, onGuideDone, onSaved }: { guide: G
         else r.detach();
       } else if (u.fixes.length > 0) setUnfinished(u);
       else await source.discard(u.info.sid);
-    })().catch((err) => console.warn('Could not check for an unfinished recording', err));
+    })()
+      .catch((err) => console.warn('Could not check for an unfinished recording', err))
+      .finally(() => alive && setChecked(true));
     if (source.native) Track.batteryInfo().then((b) => alive && setBatteryLimited(b.optimized)).catch(() => undefined);
     return () => {
       alive = false;
@@ -153,6 +170,30 @@ export function RecordScreen({ guide: wanted, onGuideDone, onSaved }: { guide: G
     for (let i = fed.current.n; i < accepted.length; i++) coverage.add([accepted[i].lng, accepted[i].lat]);
     fed.current.n = accepted.length;
   }
+
+  const frac = coverage?.fraction ?? 0;
+  const planArtM = useMemo(() => (planned ? artDistance(planned.art) : 0), [planned]);
+
+  // Cheer at 25, 50, 75 and 100% drawn, with a short buzz. A recording picked up again starts
+  // from where it is, without cheers for the past.
+  const cheered = useRef<{ sid: string; at: number } | null>(null);
+  const cheerTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(cheerTimer.current), []);
+  useEffect(() => {
+    if (!rec || !coverage) return;
+    const m = milestoneOf(coverage.fraction);
+    if (cheered.current?.sid !== rec.session.sid) {
+      cheered.current = { sid: rec.session.sid, at: m };
+      return;
+    }
+    if (m <= cheered.current.at) return;
+    cheered.current.at = m;
+    const text = milestoneText(m, planned?.kind === 'goal' ? 'today’s part' : 'the route');
+    setNotice({ text });
+    navigator.vibrate?.(m >= 100 ? [120, 80, 120, 80, 240] : [90, 60, 90]);
+    clearTimeout(cheerTimer.current);
+    cheerTimer.current = setTimeout(() => setNotice((n) => (n?.text === text ? null : n)), 8000);
+  });
 
   const { segments } = segmentsOf(accepted);
   const last = rec?.last;
@@ -211,6 +252,14 @@ export function RecordScreen({ guide: wanted, onGuideDone, onSaved }: { guide: G
     if (seen && (guide?.mode ?? mode) !== 'car') begin(null);
     else setDialog('safety');
   };
+
+  // Sent here by a Start button: start at once, unless a recording is already open.
+  useEffect(() => {
+    if (!autoStart || !checked) return;
+    onAutoStarted();
+    if (!recRef.current && !unfinished && wanted) startPressed();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per press
+  }, [autoStart, checked]);
 
   /** Forget the recording and its guide once saved or thrown away. */
   const close = async (r: Recorder) => {
@@ -363,9 +412,14 @@ export function RecordScreen({ guide: wanted, onGuideDone, onSaved }: { guide: G
           <LocateIcon />
         </button>
       </div>
+      {planned && rec && (
+        <div className="corner-map" role="img" aria-label={`Progress: ${formatPercent(frac)} drawn`}>
+          <LiveThumb plan={planned.art} lead={planned.lead} done={coverage ? coverage.doneLines() : []} me={last ? [last.lng, last.lat] : null} className="thumb corner" />
+        </div>
+      )}
       {guide?.kind === 'challenge' && (
-        <div className="corner-shape" aria-label={`Shape to walk: ${guide.name}`}>
-          <ShapeThumb strokes={guide.strokes} className="thumb tiny" />
+        <div className="corner-map" role="img" aria-label={`Shape to walk: ${guide.name}`}>
+          <ShapeThumb strokes={guide.strokes} className="thumb corner" />
         </div>
       )}
 
@@ -419,7 +473,7 @@ export function RecordScreen({ guide: wanted, onGuideDone, onSaved }: { guide: G
             {batteryHint}
             <div className="row">
               <button className="btn primary" onClick={startPressed}>
-                {guide.kind === 'goal' ? `Start day ${guide.day}` : guide.kind === 'challenge' ? 'Start the challenge' : 'Start'}
+                {guide.kind === 'goal' ? `Start day ${guide.day}` : guide.kind === 'challenge' ? 'Start the challenge' : START_LABEL[guide.mode]}
               </button>
               <button className="btn ghost" onClick={onGuideDone}>
                 Not now
@@ -453,10 +507,21 @@ export function RecordScreen({ guide: wanted, onGuideDone, onSaved }: { guide: G
         )}
         {rec && (
           <>
+            {planned && (
+              <div className="progress-big">
+                <div className="row between nowrap">
+                  <strong className="big-num">{formatPercent(frac)}</strong>
+                  <span className="small">{planned.kind === 'goal' ? `of day ${planned.day}’s part drawn` : 'of the route drawn'}</span>
+                </div>
+                <span className="bar" role="progressbar" aria-label="Drawn so far" aria-valuenow={Math.round(frac * 100)} aria-valuemin={0} aria-valuemax={100}>
+                  <span style={{ width: `${Math.round(frac * 100)}%` }} />
+                </span>
+              </div>
+            )}
             <div className="stats">
               <div>
-                <span className="muted small">{planned ? 'Plan drawn' : 'Drawn'}</span>
-                <strong>{planned ? formatPercent(coverage?.fraction ?? 0) : formatDistance(artDistance(segments))}</strong>
+                <span className="muted small">{planned ? 'Drawing left' : 'Drawn'}</span>
+                <strong>{planned ? formatDistance(planArtM * (1 - frac)) : formatDistance(artDistance(segments))}</strong>
               </div>
               <div>
                 <span className="muted small">{modeInfo(curMode).moved}</span>
