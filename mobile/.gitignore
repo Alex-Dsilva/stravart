@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+*.log
+.env*
+
+# Never commit signing keys or service credentials (this repository is public)
+*.jks
+*.keystore
+keystore.properties
+google-services.json
