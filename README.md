@@ -2,6 +2,19 @@
 
 Ultimate goal is to design routes as the contour of an image.
 
+## Android app: GPS Art (working title)
+
+The [`mobile/`](mobile/) folder holds a new Android app:
+
+- Draw a shape and get a walking, cycling or driving route that looks like it.
+- Walk, ride or drive with GPS tracking and draw as you go.
+- Finish a big shape over several days with a daily distance goal, from home if you like.
+- Try a daily shape challenge and keep your art in a gallery.
+
+It is an early version, still being tested and not yet on Google Play. Setup and current limits are in the [app's README](mobile/README.md).
+
+The sections below describe the original Python project.
+
 ## How to convert an image to a Route
 Here is the recipe:
 
