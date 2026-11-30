@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { pathLengthM, sliceLines } from '../core/geo';
 import { gpxFileName, toGpx } from '../core/gpx';
 import type { Stroke } from '../core/shapes';
@@ -10,7 +10,9 @@ import { BackIcon, InfoIcon, ScissorsIcon, ShareIcon, TrashIcon } from '../ui/ic
 import { MapThumb } from '../ui/thumbs';
 import { formatDate, formatDistance, formatDuration, formatPercent } from '../util/format';
 import { shareTextFile } from '../util/share';
+import { contentForArt } from '../share/content';
 import { ComposeScreen } from './ComposeScreen';
+import { ShareCard } from './ShareCard';
 
 const GPX_TYPE = { walk: 'walking', bike: 'cycling', car: 'driving' } as const;
 const MODE_LABEL = { walk: 'Walk', bike: 'Cycle', car: 'Drive' } as const;
@@ -146,6 +148,8 @@ function ArtDetail({ item, onClose, onDeleted, onCollected }: { item: ArtItem; o
   const collage = item.kind === 'collage';
   const [confirm, setConfirm] = useState(false);
   const [collecting, setCollecting] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const card = useMemo(() => contentForArt(item), [item]);
   const [notice, setNotice] = useState<string | null>(null);
 
   const exportGpx = () =>
@@ -193,10 +197,13 @@ function ArtDetail({ item, onClose, onDeleted, onCollected }: { item: ArtItem; o
         {item.walkedM !== undefined && item.kind !== 'collage' ? ` · ${formatDistance(item.walkedM)} moved` : ''}
       </p>
       <div className="row">
+        <button className="btn primary" onClick={() => setSharing(true)}>
+          <ShareIcon size={18} /> Share picture
+        </button>
         {!collage && (
           <>
-            <button className="btn primary" onClick={exportGpx}>
-              <ShareIcon size={18} /> GPX
+            <button className="btn" onClick={exportGpx}>
+              GPX file
             </button>
             <button className="btn" onClick={() => setCollecting(true)}>
               <ScissorsIcon size={18} /> Collect a part
@@ -244,6 +251,7 @@ function ArtDetail({ item, onClose, onDeleted, onCollected }: { item: ArtItem; o
           }}
         />
       )}
+      {sharing && <ShareCard content={card} onClose={() => setSharing(false)} />}
       {collecting && (
         <CollectDialog
           item={item}

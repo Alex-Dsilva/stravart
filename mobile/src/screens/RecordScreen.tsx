@@ -11,9 +11,11 @@ import { artDistance, MAX_ACCURACY_M, Recorder, segmentsOf, walkedDistance, type
 import { pickSource, type Unfinished } from '../record/sources';
 import { Track } from '../record/track-plugin';
 import { ConfirmDialog, Dialog, NameDialog } from '../ui/Dialog';
-import { BikeIcon, CarIcon, LocateIcon, PenDownIcon, PenUpIcon, WalkIcon } from '../ui/icons';
+import { contentForArt, contentForGoalDay, type CardContent } from '../share/content';
+import { BikeIcon, CarIcon, LocateIcon, PenDownIcon, PenUpIcon, ShareIcon, WalkIcon } from '../ui/icons';
 import { LiveThumb, ShapeThumb } from '../ui/thumbs';
 import { localDay } from '../util/days';
+import { ShareCard } from './ShareCard';
 import { formatDistance, formatDuration, formatPercent } from '../util/format';
 
 const SAFETY_KEY = 'gps-art:safety-seen';
@@ -92,6 +94,8 @@ export function RecordScreen({
   const [dialog, setDialog] = useState<'safety' | 'name' | 'discard' | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [result, setResult] = useState<Result | null>(null);
+  const [shareable, setShareable] = useState<CardContent | null>(null); // what the result card's Share button shows
+  const [sharing, setSharing] = useState(false);
   const [batteryLimited, setBatteryLimited] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [checked, setChecked] = useState(false); // has looked for an unfinished recording
@@ -219,6 +223,7 @@ export function RecordScreen({
   const begin = async (u: Unfinished | null) => {
     setNotice(null);
     setResult(null);
+    setShareable(null);
     if (source.native) {
       const perms = await Track.requestPermissions({ permissions: ['location', 'notifications'] }).catch(() => null);
       if (perms && perms.location === 'denied') return setNotice(startProblem({ code: 'NO_PERMISSION' }));
@@ -295,6 +300,8 @@ export function RecordScreen({
     try {
       const goal = await recordDay(g.goalId, g.day, { at: Date.now(), coverage: cov, walkedM, drawn: split.art });
       await logActivity(activity(r, { kind: 'goal', title: `${g.title}, day ${g.day}`, drawnM: artDistance(split.art), coverage: cov, goalId: g.goalId }));
+      const today = goal?.days.find((d) => d.n === g.day);
+      if (goal && today) setShareable(contentForGoalDay(goal, today));
       if (goal?.finishedAt && !goal.artId) {
         const item: ArtItem = {
           id: newId(),
@@ -310,6 +317,7 @@ export function RecordScreen({
         };
         await saveArt(item);
         await saveGoal({ ...goal, artId: item.id });
+        setShareable(contentForArt(item)); // the whole finished shape
       }
       await close(r);
       onSaved();
@@ -355,14 +363,15 @@ export function RecordScreen({
       const parts = segmentsOf(acc);
       item = { ...base, kind: 'walk', segments: parts.segments, times: parts.times, distanceM: artDistance(parts.segments) };
       act = activity(rec, { kind: 'free', title: name, drawnM: item.distanceM, artId: item.id });
+      res = { good: true, title: 'Saved to your gallery', lines: [`${formatDistance(item.distanceM)} drawn, ${formatDistance(walkedM)} moved.`] };
     }
     try {
       await saveArt(item);
       await logActivity(act);
       await close(rec);
       onSaved();
-      if (res) setResult(res);
-      else setNotice({ text: 'Saved to your gallery.' });
+      setShareable(contentForArt(item));
+      setResult(res);
     } catch {
       setNotice({ text: 'Could not save. Is the phone storage full?' });
     }
@@ -442,6 +451,13 @@ export function RecordScreen({
                 {l}
               </p>
             ))}
+            {shareable && (
+              <div className="row">
+                <button className="btn primary" onClick={() => setSharing(true)}>
+                  <ShareIcon size={18} /> Share picture
+                </button>
+              </div>
+            )}
           </div>
         )}
         {!rec && unfinished && (
@@ -568,6 +584,7 @@ export function RecordScreen({
         )}
       </section>
 
+      {sharing && shareable && <ShareCard content={shareable} onClose={() => setSharing(false)} />}
       {dialog === 'safety' && (
         <Dialog title="Before you start" onClose={() => setDialog(null)}>
           <ul className="dialog-body list">

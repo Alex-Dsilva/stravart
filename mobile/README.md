@@ -15,7 +15,20 @@ searches a cleaned-up copy of the drawing on the same streets (`src/core/cleanup
 - rough copies of the app's shapes become clean ones;
 - lopsided shapes become symmetric.
 
-It keeps the better set of routes, with the other one a tap away. From the results, "Start walking / cycling /
+It keeps the better set of routes, with the other one a tap away.
+
+**Share picture** (on every piece of art in the Gallery, and on the result card after a walk)
+makes a picture for WhatsApp, Instagram and the like:
+- Square or Story size.
+- Three backgrounds:
+  - **Art** (the default): the shape glowing on a dark background, which doesn't show where it
+    was drawn.
+  - **Photo**: your photo with the shape in the top-right corner.
+  - **Map**: the shape on the real streets, with the map credits.
+- Name, date, an editable line of words, the main stats and the app's name.
+
+The app name and store link printed on the cards are `APP_NAME` and `APP_LINK` in
+`src/share/content.ts`. From the results, "Start walking / cycling /
 driving" opens the Live tab and starts tracking at once. While you go, it shows how much of the
 shape is drawn and a corner map with your position, and cheers (with a buzz) at 25, 50, 75 and
 100%.
