@@ -1,32 +1,49 @@
 import { useEffect, useState } from 'react';
+import { markSeen, syncBadges, type BadgeReport, type BadgeView } from '../badges/store';
+import { activeDays, streakSummary } from '../badges/streak';
 import { CHALLENGE_RULES, challengeFor } from '../core/challenge';
-import { listActivity, type Activity } from '../data/activity';
+import type { Activity } from '../data/activity';
 import type { Guide } from '../record/guide';
+import { BadgeDialog, BadgeGrid, StreakPanel } from '../ui/badges';
 import { PlayIcon } from '../ui/icons';
 import { ShapeThumb } from '../ui/thumbs';
-import { localDay, shiftDay, streak } from '../util/days';
+import { dayName, localDay, shiftDay } from '../util/days';
 import { formatDistance, formatPercent } from '../util/format';
 
 const time = (ms: number) => new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit' }).format(ms);
-const dayName = (day: string, style: 'short' | 'long') => {
-  const [y, m, d] = day.split('-').map(Number);
-  return new Intl.DateTimeFormat('en-IN', style === 'short' ? { weekday: 'narrow' } : { weekday: 'long', day: 'numeric', month: 'short' }).format(new Date(y, m - 1, d, 12));
-};
+/** A total distance: "0 km" rather than "0 m" when there is none yet. */
+const km = (m: number) => (m > 0 ? formatDistance(m) : '0 km');
 /** Health counts walking and cycling, not driving. */
 const healthy = (a: Activity) => a.mode !== 'car';
 
 export function ScoresScreen({ version, onFollow }: { version: number; onFollow: (g: Guide) => void }) {
-  const [acts, setActs] = useState<Activity[] | null>(null);
+  const [report, setReport] = useState<BadgeReport | null>(null);
+  const [fresh, setFresh] = useState<Set<string>>(new Set()); // badges earned since the person last saw them
+  const [openBadge, setOpenBadge] = useState<BadgeView | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    listActivity()
-      .then(setActs)
-      .catch(() => setFailed(true));
+    let alive = true;
+    syncBadges()
+      .then((r) => {
+        if (!alive) return;
+        setReport(r);
+        const shown = r.badges.filter((b) => b.isNew).map((b) => b.def.id);
+        if (shown.length) {
+          setFresh((f) => new Set([...f, ...shown]));
+          markSeen(shown).catch(() => undefined);
+        }
+      })
+      .catch(() => alive && setFailed(true));
+    return () => {
+      alive = false;
+    };
   }, [version]);
 
   const today = localDay();
   const ch = challengeFor(today);
-  const all = acts ?? [];
+  const all = report?.history.activities ?? [];
+  const badges = report?.badges ?? [];
+  const earnedCount = badges.filter((b) => b.earnedAt !== undefined).length;
   const attempts = all.filter((a) => a.kind === 'challenge' && a.challengeId === ch.id).sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
   const best = attempts.find((a) => a.counts);
   const bests = all
@@ -39,9 +56,10 @@ export function ScoresScreen({ version, onFollow }: { version: number; onFollow:
     day,
     km: all.filter((a) => a.day === day && healthy(a)).reduce((s, a) => s + a.walkedM, 0) / 1000,
   }));
-  const active = new Set(all.filter((a) => healthy(a) && a.walkedM >= 200).map((a) => a.day));
+  const active = activeDays(all);
   const weekKm = week.reduce((s, d) => s + d.km, 0);
-  const inARow = streak(active, today);
+  const monthM = all.filter((a) => healthy(a) && a.day.startsWith(today.slice(0, 7))).reduce((s, a) => s + a.walkedM, 0);
+  const streak = streakSummary(all, today);
 
   return (
     <div className="screen scroll">
@@ -49,6 +67,8 @@ export function ScoresScreen({ version, onFollow }: { version: number; onFollow:
         <h1>Scores</h1>
       </header>
       {failed && <p className="error">Could not open the scores stored on this phone.</p>}
+
+      {report && <StreakPanel streak={streak} badges={badges} today={today} />}
 
       <section className="panel">
         <h2 className="h-small">Today’s challenge</h2>
@@ -94,22 +114,32 @@ export function ScoresScreen({ version, onFollow }: { version: number; onFollow:
         <p className="muted small">Only you for now. A shared board with other players comes with sign-in (planned next, on a free Supabase account).</p>
       </section>
 
+      {report && (
+        <section className="panel">
+          <div className="row between">
+            <h2 className="h-small">Badges</h2>
+            <span className="muted small">
+              {earnedCount} of {badges.length} earned
+            </span>
+          </div>
+          <BadgeGrid badges={badges} fresh={fresh} onOpen={setOpenBadge} />
+        </section>
+      )}
+
       <section className="panel">
         <h2 className="h-small">Walked or cycled this week</h2>
         <div className="stats">
           <div>
             <span className="muted small">This week</span>
-            <strong>{formatDistance(weekKm * 1000)}</strong>
+            <strong>{km(weekKm * 1000)}</strong>
           </div>
           <div>
             <span className="muted small">Active days</span>
             <strong>{week.filter((d) => active.has(d.day)).length} of 7</strong>
           </div>
           <div>
-            <span className="muted small">In a row</span>
-            <strong>
-              {inARow} day{inARow === 1 ? '' : 's'}
-            </strong>
+            <span className="muted small">This month</span>
+            <strong>{km(monthM)}</strong>
           </div>
         </div>
         <WeekChart days={week} today={today} />
@@ -151,6 +181,7 @@ export function ScoresScreen({ version, onFollow }: { version: number; onFollow:
           </ul>
         )}
       </section>
+      {openBadge && <BadgeDialog badge={openBadge} onClose={() => setOpenBadge(null)} />}
     </div>
   );
 }

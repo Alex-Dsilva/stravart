@@ -20,6 +20,12 @@ export function shiftDay(day: string, by: number): string {
   return localDay(new Date(y, m - 1, d + by, 12).getTime());
 }
 
+/** A day's name: "W" (short) or "Wednesday, 26 Nov" (long). */
+export function dayName(day: string, style: 'short' | 'long'): string {
+  const [y, m, d] = parse(day);
+  return new Intl.DateTimeFormat('en-IN', style === 'short' ? { weekday: 'narrow' } : { weekday: 'long', day: 'numeric', month: 'short' }).format(new Date(y, m - 1, d, 12));
+}
+
 /** Consecutive active days ending today, or yesterday if today has nothing yet. */
 export function streak(active: Set<string>, today = localDay()): number {
   let n = 0;

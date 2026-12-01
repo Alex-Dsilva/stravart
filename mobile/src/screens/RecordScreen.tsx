@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { markSeen, syncBadges, type BadgeView } from '../badges/store';
+import { countsForStreak, streakSummary } from '../badges/streak';
 import { CHALLENGE_RULES, scoreChallenge } from '../core/challenge';
 import type { Mode } from '../core/match/osm';
 import { logActivity, type Activity } from '../data/activity';
@@ -11,8 +13,9 @@ import { artDistance, MAX_ACCURACY_M, Recorder, segmentsOf, walkedDistance, type
 import { pickSource, type Unfinished } from '../record/sources';
 import { Track } from '../record/track-plugin';
 import { ConfirmDialog, Dialog, NameDialog } from '../ui/Dialog';
-import { contentForArt, contentForGoalDay, type CardContent } from '../share/content';
-import { BikeIcon, CarIcon, LocateIcon, PenDownIcon, PenUpIcon, ShareIcon, WalkIcon } from '../ui/icons';
+import { contentForArt, contentForGoalDay, withStreak, type CardContent } from '../share/content';
+import { NewBadges } from '../ui/badges';
+import { BikeIcon, CarIcon, FlameIcon, LocateIcon, PenDownIcon, PenUpIcon, ShareIcon, WalkIcon } from '../ui/icons';
 import { LiveThumb, ShapeThumb } from '../ui/thumbs';
 import { localDay } from '../util/days';
 import { ShareCard } from './ShareCard';
@@ -23,7 +26,29 @@ const SAFETY_KEY = 'gps-art:safety-seen';
 const GUIDE_KEY = 'liveGuide';
 
 type Notice = { text: string; action?: { label: string; run: () => void } };
-type Result = { title: string; lines: string[]; good: boolean };
+type Result = {
+  title: string;
+  lines: string[];
+  good: boolean;
+  streak?: number; // days in a row, when this recording made today count
+  badges?: BadgeView[]; // earned by this recording
+};
+
+/** What a saved recording earned: the streak, if it made today count, and any badges. Never fails. */
+async function rewardsFor(act: Activity): Promise<{ streak?: number; badges: BadgeView[]; inARow: number }> {
+  try {
+    const report = await syncBadges();
+    const badges = report.added.filter((b) => (b.earnedAt ?? 0) >= act.startedAt);
+    await markSeen(badges.map((b) => b.def.id)).catch(() => undefined);
+    if (badges.length) navigator.vibrate?.([80, 60, 80, 60, 200]);
+    const today = localDay();
+    const s = streakSummary(report.history.activities, today);
+    const madeToday = act.day === today && countsForStreak(act) && !report.history.activities.some((a) => a.id !== act.id && a.day === today && countsForStreak(a));
+    return { streak: madeToday ? s.current : undefined, badges, inARow: s.today ? s.current : 0 };
+  } catch {
+    return { badges: [], inARow: 0 };
+  }
+}
 
 const MODES: { id: Mode; label: string; moved: string; Icon: (p: { size?: number }) => React.ReactNode }[] = [
   { id: 'walk', label: 'Walk', moved: 'Walked', Icon: WalkIcon },
@@ -299,9 +324,10 @@ export function RecordScreen({
     const cov = coverageOf(g.art, acc);
     try {
       const goal = await recordDay(g.goalId, g.day, { at: Date.now(), coverage: cov, walkedM, drawn: split.art });
-      await logActivity(activity(r, { kind: 'goal', title: `${g.title}, day ${g.day}`, drawnM: artDistance(split.art), coverage: cov, goalId: g.goalId }));
-      const today = goal?.days.find((d) => d.n === g.day);
-      if (goal && today) setShareable(contentForGoalDay(goal, today));
+      const act = activity(r, { kind: 'goal', title: `${g.title}, day ${g.day}`, drawnM: artDistance(split.art), coverage: cov, goalId: g.goalId });
+      await logActivity(act);
+      const walkedDay = goal?.days.find((d) => d.n === g.day);
+      let card: CardContent | null = goal && walkedDay ? contentForGoalDay(goal, walkedDay) : null;
       if (goal?.finishedAt && !goal.artId) {
         const item: ArtItem = {
           id: newId(),
@@ -317,10 +343,12 @@ export function RecordScreen({
         };
         await saveArt(item);
         await saveGoal({ ...goal, artId: item.id });
-        setShareable(contentForArt(item)); // the whole finished shape
+        card = contentForArt(item); // the whole finished shape
       }
+      const won = await rewardsFor(act);
       await close(r);
       onSaved();
+      setShareable(card && withStreak(card, won.inARow));
       const ok = cov >= DAY_DONE_AT;
       setResult({
         good: ok,
@@ -329,6 +357,8 @@ export function RecordScreen({
           `You drew ${formatPercent(cov)} of today’s part and moved ${formatDistance(walkedM)}.`,
           goal?.finishedAt ? 'The whole shape is in your gallery.' : ok ? 'See your progress in Goals.' : `Draw at least ${formatPercent(DAY_DONE_AT)} of it to count the day. You can try again any time.`,
         ],
+        streak: won.streak,
+        badges: won.badges,
       });
     } catch {
       setNotice({ text: 'Could not save this day. Is the phone storage full?' });
@@ -347,13 +377,23 @@ export function RecordScreen({
       const split = splitByGuide(acc, guide.art);
       const cov = coverageOf(guide.art, acc);
       item = { ...base, kind: 'walk', segments: split.art, links: split.travel, distanceM: artDistance(split.art), coverage: cov };
-      act = activity(rec, { kind: 'route', title: name, drawnM: item.distanceM, coverage: cov, artId: item.id });
+      act = activity(rec, { kind: 'route', title: name, drawnM: item.distanceM, coverage: cov, shape: guide.shape, artId: item.id });
       res = { good: cov >= DAY_DONE_AT, title: `You drew ${formatPercent(cov)} of the route`, lines: [`${formatDistance(item.distanceM)} drawn, ${formatDistance(walkedM)} moved.`] };
     } else if (guide?.kind === 'challenge') {
       const parts = segmentsOf(acc);
       const s = scoreChallenge({ id: guide.challengeId, name: guide.name, strokes: guide.strokes }, parts.segments);
       item = { ...base, kind: 'walk', segments: parts.segments, times: parts.times, distanceM: artDistance(parts.segments), score: s.score, likeness: s.likeness };
-      act = activity(rec, { kind: 'challenge', title: name, drawnM: item.distanceM, score: s.score, likeness: s.likeness, counts: s.counts, challengeId: guide.challengeId, artId: item.id });
+      act = activity(rec, {
+        kind: 'challenge',
+        title: name,
+        drawnM: item.distanceM,
+        score: s.score,
+        likeness: s.likeness,
+        counts: s.counts,
+        challengeId: guide.challengeId,
+        shape: guide.name,
+        artId: item.id,
+      });
       res = {
         good: s.counts,
         title: `Score ${s.score} / 1000`,
@@ -368,10 +408,11 @@ export function RecordScreen({
     try {
       await saveArt(item);
       await logActivity(act);
+      const won = await rewardsFor(act);
       await close(rec);
       onSaved();
-      setShareable(contentForArt(item));
-      setResult(res);
+      setShareable(withStreak(contentForArt(item), won.inARow));
+      setResult(res && { ...res, streak: won.streak, badges: won.badges });
     } catch {
       setNotice({ text: 'Could not save. Is the phone storage full?' });
     }
@@ -451,6 +492,12 @@ export function RecordScreen({
                 {l}
               </p>
             ))}
+            {result.streak !== undefined && (
+              <p className="streak-line">
+                <FlameIcon size={18} /> {result.streak > 1 ? `${result.streak} days in a row!` : 'Day 1 of a new streak. Walk or cycle tomorrow for day 2.'}
+              </p>
+            )}
+            {result.badges && result.badges.length > 0 && <NewBadges badges={result.badges} />}
             {shareable && (
               <div className="row">
                 <button className="btn primary" onClick={() => setSharing(true)}>

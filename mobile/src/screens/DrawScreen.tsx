@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { shapeName } from '../core/cleanup';
 import type { LngLat } from '../core/geo';
 import { gpxFileName, toGpx } from '../core/gpx';
 import { GOAL_LIKENESS, prepareShape, searchRange, type MatchedRoute, type MatchRequest, type Stage } from '../core/match/matcher';
@@ -456,6 +457,7 @@ function MapStep({
       dailyM: drawing.dailyKm * 1000,
       home: fromHome && home ? home : undefined,
       shape: chosen.shape,
+      shapeName: shapeName(drawing.strokes) ?? undefined,
       likeness: chosen.likeness,
       days: chosen.days,
     };
@@ -477,6 +479,7 @@ function MapStep({
       lead: chosen.links,
       plannedM: chosen.distanceM,
       likeness: chosen.likeness,
+      shape: shapeName(drawing.strokes) ?? undefined,
     });
 
   const exportGpx = () => {

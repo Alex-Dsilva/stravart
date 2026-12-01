@@ -188,3 +188,69 @@ export const PlayIcon = (p: Props) => (
     <path d="M8 5l11 7-11 7V5z" />
   </Svg>
 );
+
+/* Streaks and badges */
+
+export const FlameIcon = (p: Props) => (
+  <Svg {...p}>
+    <path d="M12 21a6 6 0 0 0 6-6c0-3.5-2.5-5.5-3.5-8.5-.4 1.6-1.3 2.7-2.4 3.2C12.5 7 11.5 4.6 9.5 3c.3 3-3.5 5.8-3.5 12a6 6 0 0 0 6 6z" />
+    <path d="M12 21a2.5 2.5 0 0 0 2.5-2.5c0-1.6-1.2-2.4-2.5-4-1.3 1.6-2.5 2.4-2.5 4A2.5 2.5 0 0 0 12 21z" />
+  </Svg>
+);
+
+export const HeartIcon = (p: Props) => (
+  <Svg {...p}>
+    <path d="M12 20s-7.5-4.6-7.5-10.2A4.1 4.1 0 0 1 12 7.4a4.1 4.1 0 0 1 7.5 2.4C19.5 15.4 12 20 12 20z" />
+  </Svg>
+);
+
+export const StarIcon = (p: Props) => (
+  <Svg {...p}>
+    <path d="M12 3.5l2.3 5.8 6.3.4-4.9 4 1.6 6.1L12 16.4l-5.3 3.4 1.6-6.1-4.9-4 6.3-.4z" />
+  </Svg>
+);
+
+/** The daily challenge shapes: four of them in a square. */
+export const ShapesIcon = (p: Props) => (
+  <Svg {...p}>
+    <circle cx="7.5" cy="7.5" r="3.5" />
+    <rect x="13" y="4" width="7" height="7" rx="1" />
+    <path d="M7.5 13.5L11 20H4z" />
+    <path d="M16.5 13l3.5 3.5-3.5 3.5-3.5-3.5z" />
+  </Svg>
+);
+
+/** A route: from a start dot, winding to an end dot. */
+export const RouteIcon = (p: Props) => (
+  <Svg {...p}>
+    <circle cx="5" cy="19" r="2" />
+    <circle cx="19" cy="5" r="2" />
+    <path d="M7 19h6.5a3 3 0 0 0 0-6h-3a3 3 0 0 1 0-6H17" />
+  </Svg>
+);
+
+export const CheckCircleIcon = (p: Props) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M8 12.5l3 3 5-6" />
+  </Svg>
+);
+
+export const CalendarIcon = (p: Props) => (
+  <Svg {...p}>
+    <rect x="4" y="5" width="16" height="15" rx="2" />
+    <path d="M4 10h16M9 3v4M15 3v4M9.5 15l2 2 3.5-3.5" />
+  </Svg>
+);
+
+export const FlagIcon = (p: Props) => (
+  <Svg {...p}>
+    <path d="M6 21V4M6 4h11l-2 4 2 4H6" />
+  </Svg>
+);
+
+export const SunriseIcon = (p: Props) => (
+  <Svg {...p}>
+    <path d="M3 18h18M7 18a5 5 0 0 1 10 0M12 5v4M5.6 10.6l1.8 1.8M18.4 10.6l-1.8 1.8M4 21h16" />
+  </Svg>
+);

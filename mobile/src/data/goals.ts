@@ -31,6 +31,7 @@ export interface Goal {
   dailyM: number;
   home?: LngLat; // days start and end here
   shape: LngLat[][]; // the drawing as placed on the map
+  shapeName?: string; // which of the app's shapes the drawing is, if it is one ("Heart")
   likeness: number;
   days: GoalDay[];
   finishedAt?: number;

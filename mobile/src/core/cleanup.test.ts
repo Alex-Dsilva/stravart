@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanDrawing, recognise } from './cleanup';
+import { cleanDrawing, recognise, shapeName } from './cleanup';
 import { bbox, boxDiag, dist, nearestOnPolyline, sampleLines, type XY } from './geo';
 import { presetShape, type Stroke } from './shapes';
 import { shaky } from './testing/shaky';
@@ -117,5 +117,46 @@ describe('cleaning up a finger drawing', () => {
     const open = shaky(ring.slice(0, Math.floor(ring.length * 0.95)), 9);
     const { strokes } = cleanDrawing([open]);
     expect(dist(strokes[0][0], strokes[0][strokes[0].length - 1])).toBeLessThan(1e-9);
+  });
+});
+
+describe('naming a drawing after one of the app’s shapes (for badges)', () => {
+  const heart = presetShape('heart');
+  /** A heart drawn the usual way by hand: two round bumps, then a V down to the tip (board units, y down). */
+  const handHeart: Stroke = [
+    ...Array.from({ length: 21 }, (_, k): XY => [0.35 + 0.15 * Math.cos(Math.PI + (k / 20) * Math.PI), 0.4 + 0.15 * Math.sin(Math.PI + (k / 20) * Math.PI)]),
+    ...Array.from({ length: 21 }, (_, k): XY => [0.65 + 0.15 * Math.cos(Math.PI + (k / 20) * Math.PI), 0.4 + 0.15 * Math.sin(Math.PI + (k / 20) * Math.PI)]),
+    [0.5, 0.76],
+    [0.2, 0.4],
+  ];
+
+  it('names the app’s shapes, also drawn by hand or shakily', () => {
+    expect(shapeName(heart)).toBe('Heart');
+    expect(shapeName([handHeart])).toBe('Heart');
+    expect(shapeName([shaky(heart[0], 5)])).toBe('Heart');
+    expect(shapeName(presetShape('star'))).toBe('Star');
+    expect(shapeName([square])).toBe('Square');
+  });
+
+  it('joins lines that meet end to end: a heart drawn as two halves', () => {
+    const h = heart[0];
+    const mid = Math.floor(h.length / 2);
+    const left = h.slice(0, mid + 1);
+    const right = h.slice(mid).reverse(); // also from the top dip down to the tip
+    expect(shapeName([left, right])).toBe('Heart');
+    expect(shapeName([left])).toBeNull();
+  });
+
+  it('gives no name to other drawings', () => {
+    expect(shapeName(presetShape('flower'))).toBeNull();
+    const zigzag: Stroke = Array.from({ length: 12 }, (_, i): XY => [0.1 + (0.8 * i) / 11, i % 2 ? 0.3 : 0.7]);
+    expect(shapeName([zigzag])).toBeNull();
+    const blob: Stroke = Array.from({ length: 41 }, (_, i): XY => {
+      const a = (i / 40) * 2 * Math.PI;
+      const r = 0.3 + 0.09 * Math.sin(3 * a);
+      return [0.5 + r * Math.cos(a), 0.5 + r * Math.sin(a)];
+    });
+    expect(shapeName([blob])).toBeNull();
+    expect(shapeName([])).toBeNull();
   });
 });

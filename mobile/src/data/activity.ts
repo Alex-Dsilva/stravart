@@ -17,6 +17,8 @@ export interface Activity {
   coverage?: number; // route or goal day: share of the planned line walked
   counts?: boolean; // challenge: within the rules
   challengeId?: string;
+  /** Which of the app's shapes this was, when known ("Heart"): the challenge's, or the drawing a route was found for. */
+  shape?: string;
   goalId?: string;
   artId?: string;
 }

@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
+import { markSeen, syncBadges, type BadgeView } from '../badges/store';
 import { pathLengthM, sliceLines } from '../core/geo';
 import { gpxFileName, toGpx } from '../core/gpx';
 import type { Stroke } from '../core/shapes';
 import { deleteArt, listArt, newId, shapeLines, type ArtItem } from '../data/gallery';
 import { deletePart, listParts, savePart, type Part } from '../data/parts';
 import { fitTo, line, MapBox, multiLine, setLines, useMap } from '../map/MapView';
+import { NewBadges } from '../ui/badges';
 import { ConfirmDialog, Dialog } from '../ui/Dialog';
 import { BackIcon, InfoIcon, ScissorsIcon, ShareIcon, TrashIcon } from '../ui/icons';
 import { MapThumb } from '../ui/thumbs';
@@ -33,6 +35,7 @@ export function GalleryScreen({ version, guide, onChanged }: { version: number; 
   const [composing, setComposing] = useState(false);
   const [about, setAbout] = useState(false);
   const [partMenu, setPartMenu] = useState<Part | null>(null);
+  const [won, setWon] = useState<BadgeView[]>([]); // badges a new collage earned
   const [failed, setFailed] = useState(false);
 
   const reload = () => {
@@ -51,10 +54,19 @@ export function GalleryScreen({ version, guide, onChanged }: { version: number; 
         parts={parts}
         guide={guide}
         onClose={() => setComposing(false)}
-        onSaved={() => {
+        onSaved={(item) => {
           setComposing(false);
           reload();
           onChanged();
+          syncBadges()
+            .then((r) => {
+              const now = r.added.filter((b) => (b.earnedAt ?? 0) >= item.createdAt);
+              if (!now.length) return;
+              setWon(now);
+              navigator.vibrate?.([80, 60, 80, 60, 200]);
+              return markSeen(now.map((b) => b.def.id));
+            })
+            .catch(() => undefined);
         }}
       />
     );
@@ -84,6 +96,17 @@ export function GalleryScreen({ version, guide, onChanged }: { version: number; 
         </button>
       </header>
       {failed && <p className="error">Could not open the gallery storage on this phone.</p>}
+      {won.length > 0 && (
+        <div className="result good">
+          <NewBadges badges={won} />
+          <div className="row between">
+            <span className="muted small">All your badges are on the Scores tab.</span>
+            <button className="btn inline" onClick={() => setWon([])}>
+              OK
+            </button>
+          </div>
+        </div>
+      )}
 
       <section className="panel">
         <div className="row between">

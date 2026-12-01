@@ -28,7 +28,24 @@ makes a picture for WhatsApp, Instagram and the like:
 - Name, date, an editable line of words, the main stats and the app's name.
 
 The app name and store link printed on the cards are `APP_NAME` and `APP_LINK` in
-`src/share/content.ts`. From the results, "Start walking / cycling /
+`src/share/content.ts`.
+
+**Streaks and badges** (Scores tab):
+- **Streak:** a day counts when you walk or cycle 200 m or more in one go; driving doesn't count.
+  The Scores tab shows the days in a row, your best run and the last seven days. The streak stays
+  alive until the end of today.
+- **Badges:** 20 badges in four groups:
+  - days in a row: 3, 7, 30 and 100;
+  - distance in one calendar month: 10, 25, 50 and 100 km;
+  - the daily challenge: first challenge, first heart, 800 points, and all 12 shapes;
+  - milestones: first drawing, first route, whole route, 5 km walk, first goal day, goal
+    finished, early bird and collage.
+- **How they're earned:** worked out from what is already saved on the phone (`src/badges/`), so
+  earlier walks count too. Once earned, a badge is kept even if the art is deleted.
+- **When they show:** new ones appear on the result card after a walk, with a buzz. The streak
+  also goes into the share picture's suggested words.
+
+From the results, "Start walking / cycling /
 driving" opens the Live tab and starts tracking at once. While you go, it shows how much of the
 shape is drawn and a corner map with your position, and cheers (with a buzz) at 25, 50, 75 and
 100%.
@@ -67,6 +84,7 @@ npm install
 | `src/core/challenge.ts` | Daily challenge shapes and scoring |
 | `src/record/guide.ts` | Following a plan live: auto pen and how much of it was drawn |
 | `src/core/score.ts` | Likeness score (shared with the future server) |
+| `src/badges/` | Streak and badge rules, worked out from saved walks, goals and gallery; earned badges kept in storage |
 | `src/record/recorder.ts` | GPS recording, saved point by point so a crash loses nothing |
 | `src/map/style.ts` | Map style with country/state borders and names removed (India map rules) |
 | `src/screens/` | Draw, Live, Goals, Scores and Gallery (with collage) screens |

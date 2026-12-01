@@ -31,6 +31,8 @@ const TEMPLATE_PTS = 96;
 // Mean distance (in a unit box) below which a stroke is a rough copy of a shape. Shaky copies
 // measured 0.010–0.023; a differently proportioned lightning bolt 0.027 (left as drawn).
 const SNAP_TOL = 0.024;
+const NAME_TOL = 0.035; // naming a drawing (badges) only: see shapeName
+const JOIN_TOL = 0.06; // line ends this close (share of the drawing's diagonal) meet
 /** Shapes that become exactly round or square when drawn nearly so. */
 const EVEN = new Set(['Circle', 'Square']);
 const ROUND_TOL = 0.07; // mean radial error accepted for a circle or an oval
@@ -315,12 +317,8 @@ function library(): Template[] {
   return templates;
 }
 
-/**
- * If a stroke is a rough copy of one of the app's shapes, that shape drawn cleanly in the
- * stroke's box, going the same way round from about the same start. Both are compared
- * stretched to a unit box, so a wide heart is still a heart (and stays wide).
- */
-export function recognise(s: Stroke, closed: boolean): { name: string; err: number; stroke: Stroke } | null {
+/** The closest of the app's shapes to a stroke, and how far off it is (mean distance in a unit box). */
+function nearestTemplate(s: Stroke, closed: boolean): { t: Template; err: number } | null {
   const unit = toUnit(closed ? closeLoop(s) : s);
   if (!unit) return null;
   const pts = resample(unit, TEMPLATE_PTS);
@@ -330,6 +328,16 @@ export function recognise(s: Stroke, closed: boolean): { name: string; err: numb
     const err = (meanNearest(pts, [t.pts]) + meanNearest(t.pts, [pts])) / 2;
     if (!best || err < best.err) best = { t, err };
   }
+  return best;
+}
+
+/**
+ * If a stroke is a rough copy of one of the app's shapes, that shape drawn cleanly in the
+ * stroke's box, going the same way round from about the same start. Both are compared
+ * stretched to a unit box, so a wide heart is still a heart (and stays wide).
+ */
+export function recognise(s: Stroke, closed: boolean): { name: string; err: number; stroke: Stroke } | null {
+  const best = nearestTemplate(s, closed);
   if (!best || best.err > SNAP_TOL) return null;
   let [x0, y0, w, h] = fitBox(best.t.pts, resample(closed ? closeLoop(s) : s, TEMPLATE_PTS));
   if (EVEN.has(best.t.name) && Math.min(w, h) / Math.max(w, h) >= ROUND_ASPECT) {
@@ -344,6 +352,42 @@ export function recognise(s: Stroke, closed: boolean): { name: string; err: numb
     out = out.slice().reverse();
   }
   return { name: best.t.name, err: best.err, stroke: out };
+}
+
+/**
+ * Which of the app's shapes a drawing is ("Heart"), or null; used for badges. Lines that meet
+ * end to end count as one, so a heart drawn as two halves is still a heart. Naming is a little
+ * more lenient than snapping, as it changes nothing on the map.
+ */
+export function shapeName(strokes: Stroke[]): string | null {
+  const use = strokes.map(dedupe).filter((s) => s.length > 1);
+  const all = use.flat();
+  if (all.length < 3) return null;
+  const d = boxDiag(bbox(all));
+  if (d < 0.05) return null;
+  const line = joinEnds(use, JOIN_TOL * d);
+  if (!line) return null;
+  const best = nearestTemplate(line, closedish(line, d, true));
+  return best && best.err <= NAME_TOL ? best.t.name : null;
+}
+
+/** Lines chained into one where their ends meet (reversing them as needed), or null if they don't all meet. */
+function joinEnds(lines: Stroke[], tol: number): Stroke | null {
+  let out = lines[0];
+  const rest = lines.slice(1);
+  while (rest.length) {
+    const head = out[0];
+    const tail = out[out.length - 1];
+    const i = rest.findIndex((s) => [s[0], s[s.length - 1]].some((e) => dist(e, head) < tol || dist(e, tail) < tol));
+    if (i < 0) return null;
+    const s = rest.splice(i, 1)[0];
+    const r = s.slice().reverse();
+    if (dist(s[0], tail) < tol) out = [...out, ...s.slice(1)];
+    else if (dist(s[s.length - 1], tail) < tol) out = [...out, ...r.slice(1)];
+    else if (dist(s[s.length - 1], head) < tol) out = [...s, ...out.slice(1)];
+    else out = [...r, ...out.slice(1)];
+  }
+  return out;
 }
 
 /**

@@ -97,6 +97,11 @@ export function contentForArt(item: ArtItem): CardContent {
   };
 }
 
+/** The walking streak added to a card's suggested words, from 2 days in a row: "… 5 days in a row!" */
+export function withStreak(c: CardContent, daysInARow: number): CardContent {
+  return daysInARow >= 2 ? { ...c, caption: `${c.caption} ${daysInARow} days in a row!` } : c;
+}
+
 /** A card for one day of a goal, finished or not. */
 export function contentForGoalDay(goal: Goal, d: GoalDay): CardContent {
   const done = d.done;

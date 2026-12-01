@@ -61,7 +61,7 @@ function placed(p: Piece): XY[][] {
  * fingers (or the buttons) to turn and resize it. The drawing from the Draw tab shows faintly
  * behind as a guide, with how much the collage looks like it.
  */
-export function ComposeScreen({ parts, guide, onClose, onSaved }: { parts: Part[]; guide: Stroke[]; onClose: () => void; onSaved: () => void }) {
+export function ComposeScreen({ parts, guide, onClose, onSaved }: { parts: Part[]; guide: Stroke[]; onClose: () => void; onSaved: (item: ArtItem) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [pieces, setPieces] = useState<Piece[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -158,7 +158,7 @@ export function ComposeScreen({ parts, guide, onClose, onSaved }: { parts: Part[
     };
     try {
       await saveArt(item);
-      onSaved();
+      onSaved(item);
     } catch {
       setNotice('Could not save. Is the phone storage full?');
     }

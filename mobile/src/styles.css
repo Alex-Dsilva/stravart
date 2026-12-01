@@ -15,6 +15,11 @@
   --chart-bar: #0f8f7e;
   --good: #1a7f4b;
   --good-bg: #e6f4ec;
+  /* Badge groups: white marks on these are 4.3:1 or more */
+  --badge-streak: #d9480f;
+  --badge-month: #0c7a6b;
+  --badge-challenge: #c2255c;
+  --badge-milestone: #5f3dc4;
   --shadow: 0 2px 10px rgba(20, 20, 30, 0.12);
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -37,6 +42,10 @@
     --chart-bar: #2bb3a0;
     --good: #6fd29b;
     --good-bg: #183224;
+    --badge-streak: #e8590c;
+    --badge-month: #0f8f7e;
+    --badge-challenge: #d6336c;
+    --badge-milestone: #7048e8;
     --shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
     color-scheme: dark;
   }
@@ -1150,3 +1159,322 @@ progress {
 .wc-table th:last-child {
   text-align: right;
 }
+
+/* Streak */
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.streak-head {
+  align-items: center;
+  gap: 12px;
+}
+
+.streak-flame {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--sunken);
+  color: var(--muted);
+}
+
+.streak-flame.on {
+  background: var(--badge-streak);
+  color: #fff;
+}
+
+.streak-count {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-weight: 650;
+}
+
+.streak-week {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.streak-week li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.streak-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  display: grid;
+  place-items: center;
+  color: #fff;
+}
+
+.streak-week li.on .streak-dot {
+  background: var(--badge-streak);
+  border-color: var(--badge-streak);
+}
+
+.streak-week li.today {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.streak-week li.today:not(.on) .streak-dot {
+  border-style: dashed;
+  border-color: var(--badge-streak);
+}
+
+.streak-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.streak-line svg {
+  color: var(--badge-streak);
+  flex: none;
+}
+
+/* Badges */
+
+.medal {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+  --medal: var(--badge-milestone);
+}
+
+.medal.streak {
+  --medal: var(--badge-streak);
+}
+
+.medal.month {
+  --medal: var(--badge-month);
+}
+
+.medal.challenge {
+  --medal: var(--badge-challenge);
+}
+
+.medal.sm {
+  width: 40px;
+  height: 40px;
+}
+
+.medal.lg {
+  width: 88px;
+  height: 88px;
+}
+
+.medal.earned {
+  background: var(--medal);
+  color: #fff;
+  box-shadow:
+    inset 0 0 0 3px rgba(255, 255, 255, 0.3),
+    var(--shadow);
+}
+
+.medal.locked {
+  background: var(--sunken);
+  color: var(--muted);
+  box-shadow: inset 0 0 0 2px var(--line);
+}
+
+.medal-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.medal-ring circle {
+  fill: none;
+  stroke: var(--medal);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.medal-mark {
+  font-weight: 800;
+  font-size: 1.15rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.medal.sm .medal-mark {
+  font-size: 0.85rem;
+}
+
+.medal.lg .medal-mark {
+  font-size: 1.8rem;
+}
+
+.medal-wrap {
+  position: relative;
+}
+
+.medal-new {
+  position: absolute;
+  top: -4px;
+  right: -12px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.65rem;
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 1px 6px;
+}
+
+.badge-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.badge-group {
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--muted);
+  margin: 4px 0;
+}
+
+.badge-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px 4px;
+}
+
+.badge-cell {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  padding: 4px 0;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.badge-cell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.badge-name {
+  font-size: 0.75rem;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.badge-cell.locked .badge-name {
+  color: var(--muted);
+}
+
+.badge-detail {
+  align-items: center;
+  text-align: center;
+}
+
+.earned-on {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--good);
+  font-weight: 650;
+}
+
+.badge-progress {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.shapes-walked {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.shapes-walked li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: var(--muted);
+}
+
+.shapes-walked .thumb {
+  margin: 0;
+}
+
+.shapes-walked li:not(.done) .thumb path {
+  stroke: var(--line);
+}
+
+.shapes-walked li.done {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.new-badges {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.new-badges li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.new-badges li > .grow {
+  display: flex;
+  flex-direction: column;
+}
+
+.result .new-badges strong,
+.new-badges strong {
+  font-size: 1rem;
+  color: var(--ink);
+}
+

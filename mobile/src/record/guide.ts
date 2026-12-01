@@ -5,7 +5,7 @@ import type { Fix } from './recorder';
 
 /** What the Live screen is following, if anything. Free art has no guide. */
 export type Guide =
-  | { kind: 'route'; title: string; mode: Mode; art: LngLat[][]; lead: LngLat[][]; plannedM: number; likeness: number }
+  | { kind: 'route'; title: string; mode: Mode; art: LngLat[][]; lead: LngLat[][]; plannedM: number; likeness: number; shape?: string }
   | { kind: 'goal'; title: string; mode: Mode; art: LngLat[][]; lead: LngLat[][]; rest: LngLat[][]; start: LngLat; goalId: string; day: number }
   | { kind: 'challenge'; title: string; mode: 'walk'; challengeId: string; name: string; strokes: Stroke[] };
 
