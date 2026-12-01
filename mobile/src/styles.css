@@ -283,7 +283,7 @@ p {
 /* Square board as large as fits: the controls around it (≈490px incl. tab bar) stay on screen. */
 .board-wrap {
   position: relative;
-  width: min(100%, max(200px, calc(100dvh - 490px - var(--safe-top) - var(--safe-bottom))));
+  width: min(100%, max(200px, calc(100dvh - 510px - var(--safe-top) - var(--safe-bottom))));
   aspect-ratio: 1;
   margin: 0 auto;
   flex: none;
@@ -315,7 +315,7 @@ p {
 
 /* Goal settings take more room; the screen scrolls and the main button stays visible. */
 .board-wrap.more-controls {
-  width: min(100%, max(200px, calc(100dvh - 560px - var(--safe-top) - var(--safe-bottom))));
+  width: min(100%, max(200px, calc(100dvh - 580px - var(--safe-top) - var(--safe-bottom))));
 }
 
 .board-wrap.compose {
@@ -1253,6 +1253,44 @@ progress {
 .streak-line svg {
   color: var(--badge-streak);
   flex: none;
+}
+
+/* The evening reminder, at the foot of the streak card */
+
+.reminder {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.reminder label {
+  font-weight: 650;
+}
+
+.reminder label svg {
+  color: var(--badge-streak);
+  flex: none;
+}
+
+.reminder select {
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 650;
+}
+
+/* Two equal buttons side by side: walk the drawing here, or find a route for it */
+
+.two-actions > .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 10px;
 }
 
 /* Badges */

@@ -10,8 +10,9 @@ import { newId, saveArt, type ArtItem } from '../data/gallery';
 import { saveGoal, type Goal } from '../data/goals';
 import { FIT_PADDING, fitTo, line, MapBox, multiLine, point, setDots, setLines, useMap } from '../map/MapView';
 import type { Guide } from '../record/guide';
+import { placeDrawing } from '../record/trace';
 import { NameDialog } from '../ui/Dialog';
-import { BackIcon, BikeIcon, CarIcon, HomeIcon, LocateIcon, PlayIcon, ShareIcon, TrashIcon, UndoIcon, WalkIcon } from '../ui/icons';
+import { BackIcon, BikeIcon, CarIcon, HomeIcon, LocateIcon, PlayIcon, RouteIcon, ShareIcon, TrashIcon, UndoIcon, WalkIcon } from '../ui/icons';
 import { formatDistance, formatPercent } from '../util/format';
 import { shareTextFile } from '../util/share';
 import { Board } from './Board';
@@ -86,6 +87,18 @@ export function biggerKm(d: Drawing): number | null {
 }
 
 const GPX_TYPE = { walk: 'walking', bike: 'cycling', car: 'driving' } as const;
+const HERE_LABEL: Record<Mode, string> = { walk: 'Walk it here', bike: 'Cycle it here', car: 'Drive it here' };
+
+/**
+ * The drawing as a guide to walk from `here` straight away, without a street search: placed
+ * north up, starting where the person stands, sized to the route length.
+ */
+export function traceGuide(d: Drawing, here: LngLat): Extract<Guide, { kind: 'trace' }> | null {
+  const placed = placeDrawing(d.strokes, here, d.km * 1000);
+  if (!placed) return null;
+  const shape = shapeName(d.strokes) ?? undefined;
+  return { kind: 'trace', title: shape ?? 'Your drawing', mode: d.mode, ...placed, shape };
+}
 
 const PRESETS: { name: PresetName; glyph: string; label: string }[] = [
   { name: 'heart', glyph: '♥', label: 'Heart' },
@@ -109,13 +122,15 @@ export function DrawScreen({
 }) {
   const [step, setStep] = useState<'board' | 'map'>('board');
   return step === 'board' ? (
-    <BoardStep drawing={drawing} onChange={onChange} onNext={() => setStep('map')} />
+    <BoardStep drawing={drawing} onChange={onChange} onNext={() => setStep('map')} onFollow={onFollow} />
   ) : (
     <MapStep drawing={drawing} onChange={onChange} onBack={() => setStep('board')} onSaved={onSaved} onFollow={onFollow} onGoalSaved={onGoalSaved} />
   );
 }
 
-function BoardStep({ drawing, onChange, onNext }: { drawing: Drawing; onChange: (d: Drawing) => void; onNext: () => void }) {
+function BoardStep({ drawing, onChange, onNext, onFollow }: { drawing: Drawing; onChange: (d: Drawing) => void; onNext: () => void; onFollow: (g: Guide) => void }) {
+  const [locating, setLocating] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   const overDays = drawing.plan === 'days';
   const gm = goalMode(drawing.mode);
   const range = DISTANCE[drawing.mode];
@@ -130,6 +145,26 @@ function BoardStep({ drawing, onChange, onNext }: { drawing: Drawing; onChange: 
     onChange({ ...drawing, plan, mode, km: mode === drawing.mode ? drawing.km : DISTANCE[mode].start });
   };
   const setMode = (mode: Mode) => onChange(withMode(drawing, mode));
+
+  /** Put the drawing on the map where the person stands and start following it. */
+  const walkHere = () => {
+    if (!navigator.geolocation) return setProblem('This phone can’t share its location.');
+    setLocating(true);
+    setProblem(null);
+    navigator.geolocation.getCurrentPosition(
+      (p) => {
+        setLocating(false);
+        const g = traceGuide(drawing, [p.coords.longitude, p.coords.latitude]);
+        if (g) onFollow(g);
+        else setProblem('Draw a bigger shape first.');
+      },
+      () => {
+        setLocating(false);
+        setProblem('Could not get your location. Check that location is on, then try again.');
+      },
+      { enableHighAccuracy: true, timeout: 20_000, maximumAge: 30_000 },
+    );
+  };
   const setDaily = (dailyKm: number) =>
     onChange({ ...drawing, dailyKm, days: clamp(drawing.days, DAYS.min, Math.max(DAYS.min, Math.floor(MAX_GOAL_KM[gm] / dailyKm))) });
 
@@ -137,6 +172,7 @@ function BoardStep({ drawing, onChange, onNext }: { drawing: Drawing; onChange: 
     <div className="screen scroll">
       <header className="screen-head">
         <h1>Draw a shape</h1>
+        <p className="muted small">{overDays ? 'Then walk a part of it each day.' : 'Walk it where you are, or find streets shaped like it.'}</p>
       </header>
 
       <div className={`board-wrap ${overDays ? 'more-controls' : ''}`}>
@@ -237,9 +273,25 @@ function BoardStep({ drawing, onChange, onNext }: { drawing: Drawing; onChange: 
 
       {drawing.mode === 'car' && <p className="muted small">Drive routes: a passenger handles the phone. Never use it while driving.</p>}
       <div className="sticky-action">
-        <button className="btn primary wide" disabled={!ready} onClick={onNext}>
-          {overDays && drawing.fromHome ? 'Choose your home on the map' : 'Choose where on the map'}
-        </button>
+        {problem && (
+          <p className="error small" role="alert">
+            {problem}
+          </p>
+        )}
+        {overDays ? (
+          <button className="btn primary wide" disabled={!ready} onClick={onNext}>
+            {drawing.fromHome ? 'Choose your home on the map' : 'Choose where on the map'}
+          </button>
+        ) : (
+          <div className="row nowrap two-actions">
+            <button className="btn primary" disabled={!ready || locating} onClick={walkHere}>
+              <PlayIcon size={18} /> {locating ? 'Finding you…' : HERE_LABEL[drawing.mode]}
+            </button>
+            <button className="btn" disabled={!ready} onClick={onNext}>
+              <RouteIcon size={18} /> Find a route
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

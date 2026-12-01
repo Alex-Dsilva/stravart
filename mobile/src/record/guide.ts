@@ -7,6 +7,12 @@ import type { Fix } from './recorder';
 export type Guide =
   | { kind: 'route'; title: string; mode: Mode; art: LngLat[][]; lead: LngLat[][]; plannedM: number; likeness: number; shape?: string }
   | { kind: 'goal'; title: string; mode: Mode; art: LngLat[][]; lead: LngLat[][]; rest: LngLat[][]; start: LngLat; goalId: string; day: number }
+  /**
+   * Your own drawing walked from where you stand, with no street search (see trace.ts): the whole
+   * walk is the art, checked against the drawing within `tol` metres. `anchored` once the drawing
+   * has been moved to the first good GPS reading.
+   */
+  | { kind: 'trace'; title: string; mode: Mode; art: LngLat[][]; lead: LngLat[][]; plannedM: number; tol: number; shape?: string; anchored?: boolean }
   | { kind: 'challenge'; title: string; mode: 'walk'; challengeId: string; name: string; strokes: Stroke[] };
 
 /** How close (metres) the walk must pass for a planned line to count as drawn. GPS is often 5–15 m off. */

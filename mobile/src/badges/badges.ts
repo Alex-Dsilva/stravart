@@ -68,7 +68,7 @@ export const BADGES: BadgeDef[] = [
     group: 'challenge',
     name: 'First heart',
     short: 'First heart',
-    how: 'Walk a heart: the Heart daily challenge, or a route found for a heart drawing (draw at least 60% of it).',
+    how: 'Walk a heart: the Heart daily challenge, or a heart you drew, as a route or from where you are (draw at least 60% of it).',
     icon: 'heart',
   },
   { id: 'high-score', group: 'challenge', name: `${HIGH_SCORE} points`, short: `${HIGH_SCORE} points`, how: `Score ${HIGH_SCORE} or more in a daily challenge.`, mark: String(HIGH_SCORE) },
@@ -147,6 +147,7 @@ export function evaluate({ activities, goals, art }: History, today = localDay()
       if (cov >= WHOLE_ROUTE) earn('route-all', a.startedAt);
       if (cov >= DAY_DONE_AT && shape === 'Heart') earn('heart', a.startedAt);
     }
+    if (a.kind === 'trace' && cov >= DAY_DONE_AT && shape === 'Heart') earn('heart', a.startedAt);
     if (a.kind === 'goal' && cov >= DAY_DONE_AT) earn('goal-day', a.startedAt);
     if (a.kind === 'challenge' && a.counts) {
       earn('challenge', a.startedAt);

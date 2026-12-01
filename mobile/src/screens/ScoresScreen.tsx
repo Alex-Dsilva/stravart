@@ -6,6 +6,7 @@ import type { Activity } from '../data/activity';
 import type { Guide } from '../record/guide';
 import { BadgeDialog, BadgeGrid, StreakPanel } from '../ui/badges';
 import { PlayIcon } from '../ui/icons';
+import { ReminderControl } from '../ui/reminder';
 import { ShapeThumb } from '../ui/thumbs';
 import { dayName, localDay, shiftDay } from '../util/days';
 import { formatDistance, formatPercent } from '../util/format';
@@ -50,7 +51,7 @@ export function ScoresScreen({ version, onFollow }: { version: number; onFollow:
     .filter((a) => a.kind === 'challenge' && a.counts)
     .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
     .slice(0, 5);
-  const followed = all.filter((a) => a.kind === 'route' || a.kind === 'goal').slice(0, 5);
+  const followed = all.filter((a) => a.kind === 'route' || a.kind === 'trace' || a.kind === 'goal').slice(0, 5);
 
   const week = Array.from({ length: 7 }, (_, i) => shiftDay(today, i - 6)).map((day) => ({
     day,
@@ -68,7 +69,11 @@ export function ScoresScreen({ version, onFollow }: { version: number; onFollow:
       </header>
       {failed && <p className="error">Could not open the scores stored on this phone.</p>}
 
-      {report && <StreakPanel streak={streak} badges={badges} today={today} />}
+      {report && (
+        <StreakPanel streak={streak} badges={badges} today={today}>
+          <ReminderControl />
+        </StreakPanel>
+      )}
 
       <section className="panel">
         <h2 className="h-small">Today’s challenge</h2>
@@ -165,9 +170,9 @@ export function ScoresScreen({ version, onFollow }: { version: number; onFollow:
       </section>
 
       <section className="panel">
-        <h2 className="h-small">Routes and goal days</h2>
+        <h2 className="h-small">Routes, drawings and goal days</h2>
         {followed.length === 0 ? (
-          <p className="muted small">When you follow a route or walk a goal day, how much of it you drew shows here.</p>
+          <p className="muted small">When you follow a route, walk your drawing from where you are or walk a goal day, how much of it you drew shows here.</p>
         ) : (
           <ul className="board-list">
             {followed.map((a) => (

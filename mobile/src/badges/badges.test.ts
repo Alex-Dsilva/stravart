@@ -123,6 +123,13 @@ describe('badges', () => {
     expect(d.get('route-all')?.at).toBe(at('2026-11-29'));
   });
 
+  it('a heart drawing walked from where you are earns the heart, not the route badges', () => {
+    const d = evaluate(history([act('2026-11-28', { kind: 'trace', coverage: 0.5, shape: 'Heart' }), act('2026-11-29', { kind: 'trace', coverage: 0.99, shape: 'Heart' })]));
+    expect(d.get('heart')?.at).toBe(at('2026-11-29'));
+    expect(d.get('route')?.at).toBeUndefined();
+    expect(d.get('route-all')?.at).toBeUndefined();
+  });
+
   it('goals: a day done, a goal finished (a heart), and how close an open goal is', () => {
     const day = (k: number, done?: number): GoalDay => ({ n: k, art: [], lead: [], start: [0, 0], artM: 500, totalM: 800, ...(done ? { done: { at: done, coverage: 0.8, walkedM: 900, drawn: [] } } : {}) });
     const goal = (extra: Partial<Goal>): Goal => ({ id: 'g', name: 'Flower', createdAt: 0, mode: 'walk', dailyM: 1000, shape: [], likeness: 0.9, days: [], ...extra }) as Goal;

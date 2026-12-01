@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { syncReminders } from '../badges/reminder';
 import { markSeen, syncBadges, type BadgeView } from '../badges/store';
 import { countsForStreak, streakSummary } from '../badges/streak';
 import { CHALLENGE_RULES, scoreChallenge } from '../core/challenge';
@@ -11,6 +12,7 @@ import { fitTo, line, MapBox, multiLine, point, setDots, setLines, useMap } from
 import { Coverage, coverageOf, milestoneOf, milestoneText, splitByGuide, type Guide } from '../record/guide';
 import { artDistance, MAX_ACCURACY_M, Recorder, segmentsOf, walkedDistance, type Fix } from '../record/recorder';
 import { pickSource, type Unfinished } from '../record/sources';
+import { moveDrawing, traceLikeness } from '../record/trace';
 import { Track } from '../record/track-plugin';
 import { ConfirmDialog, Dialog, NameDialog } from '../ui/Dialog';
 import { contentForArt, contentForGoalDay, withStreak, type CardContent } from '../share/content';
@@ -36,6 +38,7 @@ type Result = {
 
 /** What a saved recording earned: the streak, if it made today count, and any badges. Never fails. */
 async function rewardsFor(act: Activity): Promise<{ streak?: number; badges: BadgeView[]; inARow: number }> {
+  void syncReminders(); // today may count now: no reminder tonight
   try {
     const report = await syncBadges();
     const badges = report.added.filter((b) => (b.earnedAt ?? 0) >= act.startedAt);
@@ -57,6 +60,7 @@ const MODES: { id: Mode; label: string; moved: string; Icon: (p: { size?: number
 ];
 const modeInfo = (m: Mode) => MODES.find((x) => x.id === m)!;
 const START_LABEL: Record<Mode, string> = { walk: 'Start walking', bike: 'Start cycling', car: 'Start driving' };
+const NOUN: Record<Mode, string> = { walk: 'walk', bike: 'ride', car: 'drive' };
 
 const COLORS = { plan: '#d6336c', link: '#7b8494', rest: '#1f2937', track: '#0f8f7e', me: '#2563eb', start: '#1a9e5b' };
 
@@ -93,7 +97,8 @@ function useWakeLock(active: boolean) {
 /**
  * Live tracking. Free art: walk, ride or drive and the path draws on the map.
  * Guided: follow a planned route or today's part of a goal (auto pen: only the parts on the
- * plan draw), or walk the daily challenge shape freehand.
+ * plan draw), walk your own drawing from where you stand (the whole walk draws, checked against
+ * the drawing), or walk the daily challenge shape freehand.
  */
 export function RecordScreen({
   guide: wanted,
@@ -127,6 +132,7 @@ export function RecordScreen({
   const following = useRef(true);
   const previewing = useRef(false); // a plan is shown whole: do not jump to the person
   const lastCentred = useRef('');
+  const zoomedFor = useRef<string | null>(null); // the recording the map last came down to street level for
   const recRef = useRef<Recorder | null>(null);
   recRef.current = rec;
 
@@ -191,14 +197,26 @@ export function RecordScreen({
 
   // Which parts of the plan are walked: fed point by point as readings arrive, fresh for each recording.
   const sid = rec?.session.sid;
-  const coverage = useMemo(() => (planned && sid ? new Coverage(planned.art) : null), [planned, sid]);
+  // A drawing walked from here counts with the pen down only, within its own (wider) tolerance.
+  const trace = planned?.kind === 'trace' ? planned : null;
+  const coverage = useMemo(() => (planned && sid ? new Coverage(planned.art, planned.kind === 'trace' ? planned.tol : undefined) : null), [planned, sid]);
   const fed = useRef<{ cov: Coverage | null; n: number }>({ cov: null, n: 0 });
   const accepted: Fix[] = rec?.accepted ?? [];
   if (coverage && rec) {
     if (fed.current.cov !== coverage) fed.current = { cov: coverage, n: 0 };
-    for (let i = fed.current.n; i < accepted.length; i++) coverage.add([accepted[i].lng, accepted[i].lat]);
+    for (let i = fed.current.n; i < accepted.length; i++) if (!trace || accepted[i].pen) coverage.add([accepted[i].lng, accepted[i].lat]);
     fed.current.n = accepted.length;
   }
+
+  // The drawing goes where the walk really starts: the first good GPS reading, which can be
+  // some way from the phone's first guess on the Draw tab.
+  const firstFix = accepted[0];
+  useEffect(() => {
+    if (!rec || !firstFix || active?.kind !== 'trace' || active.anchored) return;
+    const moved = { ...moveDrawing(active, [firstFix.lng, firstFix.lat]), anchored: true };
+    setActive(moved);
+    idbPut('meta', moved, GUIDE_KEY).catch(() => undefined);
+  }, [rec, firstFix, active]);
 
   const frac = coverage?.fraction ?? 0;
   const planArtM = useMemo(() => (planned ? artDistance(planned.art) : 0), [planned]);
@@ -217,7 +235,7 @@ export function RecordScreen({
     }
     if (m <= cheered.current.at) return;
     cheered.current.at = m;
-    const text = milestoneText(m, planned?.kind === 'goal' ? 'today’s part' : 'the route');
+    const text = milestoneText(m, planned?.kind === 'goal' ? 'today’s part' : planned?.kind === 'trace' ? 'your shape' : 'the route');
     setNotice({ text });
     navigator.vibrate?.(m >= 100 ? [120, 80, 120, 80, 240] : [90, 60, 90]);
     clearTimeout(cheerTimer.current);
@@ -233,15 +251,21 @@ export function RecordScreen({
     setLines(map, 'guide-lead', planned ? planned.lead.map((l) => line(l)) : [], { 'line-color': COLORS.link, 'line-width': 3, 'line-dasharray': [1.2, 1.8] });
     setLines(map, 'guide-art', planned ? [multiLine(planned.art)] : [], { 'line-color': COLORS.plan, 'line-width': 8, 'line-opacity': 0.3 });
     setLines(map, 'guide-done', coverage && rec ? [multiLine(coverage.doneLines())] : [], { 'line-color': COLORS.plan, 'line-width': 5 });
-    const trackLines = planned ? [accepted.map((f) => [f.lng, f.lat] as [number, number])] : segments;
-    setLines(map, 'track', [multiLine(trackLines.filter((l) => l.length > 1))], { 'line-color': COLORS.track, 'line-width': planned ? 3 : 6 });
+    // Following a plan, the whole track shows thin; free art and a drawing walked from here show the pen-down lines.
+    const trackLines = planned && !trace ? [accepted.map((f) => [f.lng, f.lat] as [number, number])] : segments;
+    setLines(map, 'track', [multiLine(trackLines.filter((l) => l.length > 1))], { 'line-color': COLORS.track, 'line-width': trace ? 4 : planned ? 3 : 6 });
     const start = planned ? (planned.kind === 'goal' ? planned.start : planned.art[0]?.[0]) : undefined;
     setDots(map, 'guide-start', start && !rec ? [point(start)] : [], { 'circle-radius': 7, 'circle-color': COLORS.start, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 });
     setDots(map, 'me', last ? [point([last.lng, last.lat])] : [], { 'circle-radius': 8, 'circle-color': COLORS.me, 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 });
     const key = last ? `${last.lng},${last.lat}` : '';
     if (last && following.current && key !== lastCentred.current) {
       lastCentred.current = key;
-      map.easeTo({ center: [last.lng, last.lat], duration: 500 });
+      // The first follow of each recording also comes down to street level: it can cut short the
+      // zoom to a plan that was still animating, which left the map at city level.
+      const sidNow = rec?.session.sid ?? '';
+      const zoomIn = zoomedFor.current !== sidNow;
+      zoomedFor.current = sidNow;
+      map.easeTo({ center: [last.lng, last.lat], ...(zoomIn ? { zoom: Math.max(map.getZoom(), 16) } : {}), duration: 500 });
     }
   });
 
@@ -379,6 +403,18 @@ export function RecordScreen({
       item = { ...base, kind: 'walk', segments: split.art, links: split.travel, distanceM: artDistance(split.art), coverage: cov };
       act = activity(rec, { kind: 'route', title: name, drawnM: item.distanceM, coverage: cov, shape: guide.shape, artId: item.id });
       res = { good: cov >= DAY_DONE_AT, title: `You drew ${formatPercent(cov)} of the route`, lines: [`${formatDistance(item.distanceM)} drawn, ${formatDistance(walkedM)} moved.`] };
+    } else if (guide?.kind === 'trace') {
+      // The whole walk is the art (pen-down lines); the drawing it followed is kept with it.
+      const parts = segmentsOf(acc);
+      const cov = coverageOf(guide.art, acc.filter((f) => f.pen), guide.tol);
+      const like = traceLikeness(guide.art, parts.segments);
+      item = { ...base, kind: 'walk', segments: parts.segments, times: parts.times, shape: guide.art, distanceM: artDistance(parts.segments), coverage: cov, likeness: like };
+      act = activity(rec, { kind: 'trace', title: name, drawnM: item.distanceM, coverage: cov, likeness: like, shape: guide.shape, artId: item.id });
+      res = {
+        good: cov >= DAY_DONE_AT,
+        title: `You drew ${formatPercent(cov)} of your shape`,
+        lines: [`Your walk looks ${formatPercent(like)} like your drawing.`, `${formatDistance(item.distanceM)} drawn, ${formatDistance(walkedM)} moved.`],
+      };
     } else if (guide?.kind === 'challenge') {
       const parts = segmentsOf(acc);
       const s = scoreChallenge({ id: guide.challengeId, name: guide.name, strokes: guide.strokes }, parts.segments);
@@ -443,7 +479,16 @@ export function RecordScreen({
     </p>
   );
   const curMode = rec?.mode ?? guide?.mode ?? mode;
-  const chipIdle = guide ? (guide.kind === 'challenge' ? 'Daily challenge' : guide.kind === 'goal' ? `Day ${guide.day}` : 'Follow route') : 'Free art';
+  const chipIdle = guide
+    ? guide.kind === 'challenge'
+      ? 'Daily challenge'
+      : guide.kind === 'goal'
+        ? `Day ${guide.day}`
+        : guide.kind === 'trace'
+          ? 'Your drawing'
+          : 'Follow route'
+    : 'Free art';
+  const penFree = !guide || guide.kind === 'trace'; // the pen is yours to lift: free art and your own drawing
 
   return (
     <div className="screen map-screen">
@@ -574,7 +619,7 @@ export function RecordScreen({
               <div className="progress-big">
                 <div className="row between nowrap">
                   <strong className="big-num">{formatPercent(frac)}</strong>
-                  <span className="small">{planned.kind === 'goal' ? `of day ${planned.day}’s part drawn` : 'of the route drawn'}</span>
+                  <span className="small">{planned.kind === 'goal' ? `of day ${planned.day}’s part drawn` : planned.kind === 'trace' ? 'of your shape drawn' : 'of the route drawn'}</span>
                 </div>
                 <span className="bar" role="progressbar" aria-label="Drawn so far" aria-valuenow={Math.round(frac * 100)} aria-valuemin={0} aria-valuemax={100}>
                   <span style={{ width: `${Math.round(frac * 100)}%` }} />
@@ -597,7 +642,7 @@ export function RecordScreen({
             </div>
             {rec.running ? (
               <div className="row">
-                {!guide && (
+                {penFree && (
                   <button className={`btn ${rec.session.pen ? '' : 'primary'}`} onClick={() => rec.setPen(!rec.session.pen)}>
                     {rec.session.pen ? (
                       <>
@@ -624,8 +669,13 @@ export function RecordScreen({
                 </button>
               </div>
             )}
-            {!guide && rec.running && !rec.session.pen && <p className="muted small">Pen is up: moving without drawing.</p>}
-            {planned && <p className="muted small">Auto pen: only where you follow the pink line is drawn. It turns solid as you go.</p>}
+            {penFree && rec.running && !rec.session.pen && <p className="muted small">Pen is up: moving without drawing.</p>}
+            {planned && !trace && <p className="muted small">Auto pen: only where you follow the pink line is drawn. It turns solid as you go.</p>}
+            {trace && (
+              <p className="muted small">
+                Follow the pink outline as closely as the streets let you: passing within about {trace.tol} m counts, and it turns solid as you go. Lift the pen to move without drawing.
+              </p>
+            )}
             {guide?.kind === 'challenge' && <p className="muted small">One unbroken line: the pen stays down. The shape is in the corner.</p>}
           </>
         )}
@@ -676,7 +726,9 @@ export function RecordScreen({
               ? `${guide.name} challenge`
               : guide?.kind === 'route'
                 ? `${guide.title} walk`
-                : `${modeInfo(rec.mode).label} ${formatDistance(artDistance(segments))}`
+                : guide?.kind === 'trace'
+                  ? `${guide.shape ?? 'Drawing'} ${NOUN[rec.mode]}`
+                  : `${modeInfo(rec.mode).label} ${formatDistance(artDistance(segments))}`
           }
           confirm="Save"
           onDone={save}
@@ -709,6 +761,17 @@ function GuideIntro({ guide }: { guide: Guide }) {
           </p>
         </div>
       </div>
+    );
+  }
+  if (guide.kind === 'trace') {
+    return (
+      <>
+        <strong>{guide.title}, from where you are</strong>
+        <p className="small muted">
+          Your drawing is on the map, starting at the green dot. Walk along the pink outline as closely as the streets let you: your whole walk is drawn, and you see how
+          much of the shape you’ve covered.
+        </p>
+      </>
     );
   }
   if (guide.kind === 'goal') {

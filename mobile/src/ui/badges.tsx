@@ -152,7 +152,7 @@ export function streakMessage(s: StreakSummary, earned: (id: string) => boolean)
 }
 
 /** The streak: days in a row, the best run, the last seven days and what to do next. */
-export function StreakPanel({ streak: s, badges, today }: { streak: StreakSummary; badges: BadgeView[]; today: string }) {
+export function StreakPanel({ streak: s, badges, today, children }: { streak: StreakSummary; badges: BadgeView[]; today: string; children?: React.ReactNode }) {
   const earned = (id: string) => badges.some((b) => b.def.id === id && b.earnedAt !== undefined);
   return (
     <section className="panel streak-panel" aria-label="Streak">
@@ -176,6 +176,7 @@ export function StreakPanel({ streak: s, badges, today }: { streak: StreakSummar
         ))}
       </ol>
       <p className="small">{streakMessage(s, earned)}</p>
+      {children}
     </section>
   );
 }

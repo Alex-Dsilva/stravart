@@ -44,6 +44,12 @@ The app name and store link printed on the cards are `APP_NAME` and `APP_LINK` i
   earlier walks count too. Once earned, a badge is kept even if the art is deleted.
 - **When they show:** new ones appear on the result card after a walk, with a buzz. The streak
   also goes into the share picture's suggested words.
+- **Evening reminder** (Scores, on the streak card; 7 pm by default, or off): a notification on
+  days that don't count yet, planned on the phone for the next 3 evenings (`src/badges/reminder.ts`).
+
+**Walk it here** (Draw tab): no street search. Your drawing goes on the map, north up, starting
+where you stand (moved to your first good GPS reading), and the Live tab shows how much of it
+you've passed within 25–60 m. Your whole walk is the art (`src/record/trace.ts`).
 
 From the results, "Start walking / cycling /
 driving" opens the Live tab and starts tracking at once. While you go, it shows how much of the

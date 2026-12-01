@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { onReminderTap, syncReminders } from './badges/reminder';
 import type { Guide } from './record/guide';
 import { DrawScreen, NEW_DRAWING, type Drawing } from './screens/DrawScreen';
 import { GalleryScreen } from './screens/GalleryScreen';
@@ -29,6 +30,19 @@ export function App() {
     setAutoStart(true);
     setTab('live');
   };
+
+  // The evening streak reminder: planned on start and whenever the app comes back (the day may
+  // have changed); tapping it opens the Live tab, ready to go.
+  useEffect(() => {
+    void syncReminders();
+    const onVisible = () => document.visibilityState === 'visible' && void syncReminders();
+    document.addEventListener('visibilitychange', onVisible);
+    const stopTaps = onReminderTap(() => setTab('live'));
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      stopTaps();
+    };
+  }, []);
 
   return (
     <div className="app">

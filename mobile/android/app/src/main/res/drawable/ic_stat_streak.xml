@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Streak reminder notification icon: a flame (Android draws it in one colour). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M12,21 A6,6 0 0,0 18,15 C18,11.5 15.5,9.5 14.5,6.5 C14.1,8.1 13.2,9.2 12.1,9.7 C12.5,7 11.5,4.6 9.5,3 C9.8,6 6,8.8 6,15 A6,6 0 0,0 12,21 Z M12,19.2 A1.8,1.8 0 0,0 13.8,17.4 C13.8,16.2 12.9,15.6 12,14.4 C11.1,15.6 10.2,16.2 10.2,17.4 A1.8,1.8 0 0,0 12,19.2 Z" />
+</vector>

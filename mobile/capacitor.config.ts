@@ -10,6 +10,10 @@ const config: CapacitorConfig = {
   appName: 'GPS Art',
   webDir: 'dist',
   ...(devUrl ? { server: { url: devUrl, cleartext: true } } : {}),
+  plugins: {
+    // The evening streak reminder (src/badges/reminder.ts): a flame in the streak colour.
+    LocalNotifications: { smallIcon: 'ic_stat_streak', iconColor: '#d9480f' },
+  },
 };
 
 export default config;
