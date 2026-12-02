@@ -134,6 +134,7 @@ export function RecordScreen({
   const lastCentred = useRef('');
   const zoomedFor = useRef<string | null>(null); // the recording the map last came down to street level for
   const recRef = useRef<Recorder | null>(null);
+  const recorded = useRef<Guide | null>(null); // the route this screen started recording, if any
   recRef.current = rec;
 
   const guide = rec || unfinished ? active : wanted;
@@ -283,6 +284,7 @@ export function RecordScreen({
       await r.start();
       following.current = true;
       if (!u) {
+        recorded.current = g;
         setActive(g);
         if (g) await idbPut('meta', g, GUIDE_KEY).catch(() => undefined);
         else await idbDelete('meta', GUIDE_KEY).catch(() => undefined);
@@ -312,6 +314,8 @@ export function RecordScreen({
     if (!autoStart || !checked) return;
     onAutoStarted();
     if (!recRef.current && !unfinished && wanted) startPressed();
+    else if (wanted && wanted !== recorded.current)
+      setNotice({ text: 'Your earlier recording is still open. Finish it or throw it away, then start the new one.' });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per press
   }, [autoStart, checked]);
 
@@ -321,7 +325,9 @@ export function RecordScreen({
     await idbDelete('meta', GUIDE_KEY).catch(() => undefined);
     setRec(null);
     setActive(null);
-    if (guide) onGuideDone();
+    // Keep a route sent here while an older recording was open: it is still to walk.
+    if (wanted && wanted === recorded.current) onGuideDone();
+    recorded.current = null;
   };
 
   const stats = (r: Recorder) => {

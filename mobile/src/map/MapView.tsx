@@ -58,7 +58,10 @@ export function useMap() {
           attributionControl: false,
         });
         // Top right, below the top bar: the bottom sheet would hide the required credits.
-        instance.addControl(new AttributionControl({ compact: true }), 'top-right');
+        const credits = new AttributionControl({ compact: true });
+        instance.addControl(credits, 'top-right');
+        // MapLibre opens the credits at first and only folds them on a finger drag; fold them to the (i).
+        instance.once('idle', credits._updateCompactMinimize);
         instance.touchZoomRotate.disableRotation();
         const m = instance;
         if (import.meta.env.DEV) (window as unknown as { __map?: MlMap }).__map = m; // for automated UI checks
